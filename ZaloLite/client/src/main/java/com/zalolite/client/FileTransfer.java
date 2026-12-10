@@ -130,11 +130,14 @@ public final class FileTransfer {
                 parent.mkdirs();
             }
 
-            // [NHẬN] Nhận từng khối 8KB ghi xuống file đích; nếu đứt giữa chừng thì xóa file hỏng
+            // [NHẬN] Ghi vào file .part duy nhất rồi move nguyên tử, tránh đọc file dở hoặc hai lượt tải ghi đè nhau
+            File partDir = parent != null ? parent : new File(".");
+            File part = java.nio.file.Files.createTempFile(
+                    partDir.toPath(), "zalolite-", ".part").toFile();
             byte[] buf = new byte[BUFFER_SIZE];
             long transferred = 0;
             boolean completed = false;
-            try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(dest), BUFFER_SIZE)) {
+            try (OutputStream fos = new BufferedOutputStream(new FileOutputStream(part), BUFFER_SIZE)) {
                 while (transferred < size) {
                     int toRead = (int) Math.min(buf.length, size - transferred);
                     int n = in.read(buf, 0, toRead);
@@ -149,31 +152,27 @@ public final class FileTransfer {
                 }
                 completed = true;
             } finally {
-                if (!completed && dest.exists()) {
-                    dest.delete();
+                if (!completed) {
+                    part.delete();
                 }
+            }
+            try {
+                MediaCache.commit(part.toPath(), dest);
+            } catch (IOException e) {
+                part.delete();
+                throw e;
             }
             return dest;
         }
     }
 
-    /** Tạo đường dẫn file cache cục bộ trong thư mục tạm hệ thống (java.io.tmpdir/zalolite-cache). */
+    /**
+     * Tạo đường dẫn file cache bền vững cho một fileId server.
+     * Tên file được băm SHA-256 từ fileId nên không trùng khi hai video cùng tên,
+     * và vẫn tìm lại được sau khi khởi động lại client.
+     */
     public static File cacheFile(String fileId, String originalName) {
-        File cacheDir = new File(System.getProperty("java.io.tmpdir"), "zalolite-cache");
-        cacheDir.mkdirs();
-
-        String safeId = sanitize(fileId);
-        String safeName = sanitize(originalName);
-        String combined;
-        if (!safeName.isEmpty() && !safeId.isEmpty()) {
-            String prefix = safeId.length() > 16 ? safeId.substring(0, 16) : safeId;
-            combined = prefix + "_" + safeName;
-        } else if (!safeId.isEmpty()) {
-            combined = safeId;
-        } else {
-            combined = safeName.isEmpty() ? "cached_file" : safeName;
-        }
-        return new File(cacheDir, combined);
+        return MediaCache.fileFor(fileId, originalName);
     }
 
     /** [CỔNG/GIAO THỨC] Tạo TCP Socket thuần tới FileServer (cổng 9001) với connect/read timeout. */

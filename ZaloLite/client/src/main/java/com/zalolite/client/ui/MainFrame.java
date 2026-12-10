@@ -180,6 +180,8 @@ public class MainFrame extends JFrame {
 
         // [NHẬN] Đăng ký listener nhận mọi gói push real-time từ Connection.readLoop() (chạy trên EDT)
         conn.addListener(this::onPush);
+        // Raster sẵn emoji SVG ở luồng nền để lần đầu mở picker không bị khựng.
+        EmojiAssets.warmUpAsync();
         conn.setOnDisconnect(() -> {
             JOptionPane.showMessageDialog(this, "Mất kết nối tới máy chủ.");
             dispose();
@@ -218,10 +220,18 @@ public class MainFrame extends JFrame {
         }
     }
 
-    /** [NHẬN] Callback từ {@link P2pTransfer} khi nhận xong file trực tiếp: lưu vào cache cục bộ và hiện thông báo toast. */
+    /**
+     * [NHẬN] Callback từ {@link P2pTransfer} khi nhận xong file trực tiếp.
+     * File P2P mới được lưu vào {@link com.zalolite.client.MediaCache} theo đúng fileId canonical
+     * ({@code serverPath}) nên vẫn phát/lưu được sau khi khởi động lại; đồng thời vẫn map khóa
+     * {@code p2p://...} cũ để tương thích tin nhắn trước đây.
+     */
     private void onP2pFileReceived(P2pTransfer.ReceivedP2pFile f) {
-        String key = "p2p://" + f.convId() + "/" + f.fileName();
-        localMediaFiles.put(key, f.savedFile());
+        if (f.serverPath() != null && !f.serverPath().isBlank()) {
+            localMediaFiles.put(f.serverPath(), f.savedFile());
+        }
+        String legacyKey = "p2p://" + f.convId() + "/" + f.fileName();
+        localMediaFiles.put(legacyKey, f.savedFile());
         SwingUtilities.invokeLater(() -> showToast("⚡ Đã nhận qua P2P: " + f.fileName()));
     }
 
@@ -371,7 +381,7 @@ public class MainFrame extends JFrame {
         title.setForeground(Theme.TEXT_DARK);
         title.setAlignmentX(CENTER_ALIGNMENT);
 
-        JLabel sub = new JLabel("Xin chào " + me.name + " — chọn một hội thoại hoặc tìm bạn bè để bắt đầu.");
+        JLabel sub = new JLabel("Xin chào " + Theme.escapeHtml(me.name) + " — chọn một hội thoại hoặc tìm bạn bè để bắt đầu.");
         sub.setFont(Theme.uiFont(13f));
         sub.setForeground(Theme.TEXT_MUTED);
         sub.setAlignmentX(CENTER_ALIGNMENT);
@@ -389,7 +399,7 @@ public class MainFrame extends JFrame {
     }
 
     private void showToast(String message) {
-        toastLabel.setText(message);
+        toastLabel.setText(Theme.escapeHtml(message));
         toastLabel.setVisible(true);
         toastTimer.restart();
     }
@@ -474,7 +484,7 @@ public class MainFrame extends JFrame {
 
         JPanel topLine = new JPanel(new BorderLayout(4, 0));
         topLine.setOpaque(false);
-        String nameText = (c.pinned ? "📌 " : "") + (c.name == null ? "" : c.name);
+        String nameText = (c.pinned ? "📌 " : "") + (c.name == null ? "" : Theme.escapeHtml(c.name));
         JLabel nameLbl = new JLabel(nameText);
         nameLbl.setFont(Theme.emojiFont(Font.BOLD, 13f));
         nameLbl.setForeground(Theme.TEXT_DARK);
@@ -491,7 +501,7 @@ public class MainFrame extends JFrame {
         String preview = hasDraft
                 ? "[Nháp] " + draft
                 : ((c.lastMessage == null || c.lastMessage.isBlank()) ? "Bắt đầu trò chuyện" : c.lastMessage);
-        JLabel previewLbl = new JLabel(preview);
+        JLabel previewLbl = new JLabel(Theme.escapeHtml(preview));
         previewLbl.setFont(Theme.emojiFont((c.unreadCount > 0 || hasDraft) ? Font.BOLD : Font.PLAIN, 12f));
         previewLbl.setForeground(hasDraft ? Theme.DANGER_RED : (c.unreadCount > 0 ? Theme.TEXT_DARK : Theme.TEXT_MUTED));
         bottomLine.add(previewLbl, BorderLayout.CENTER);

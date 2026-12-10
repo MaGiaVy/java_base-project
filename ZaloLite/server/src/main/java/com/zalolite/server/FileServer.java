@@ -95,6 +95,21 @@ public class FileServer implements AutoCloseable {
         stop();
     }
 
+    /**
+     * [XỬ LÝ] Xóa tệp đã lưu khi tin nhắn chứa nó bị thu hồi. Chỉ chấp nhận fileId đã lưu
+     * (không chứa đường dẫn) và luôn kiểm tra điểm đến nằm trong storageDir.
+     */
+    public boolean deleteStored(String fileId) {
+        if (isUnsafeToken(fileId)) return false;
+        Path target = storageDir.resolve(fileId).normalize();
+        if (!target.startsWith(storageDir) || target.equals(storageDir)) return false;
+        try {
+            return Files.deleteIfExists(target);
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
     /** [CỔNG/GIAO THỨC] Tạo thư mục lưu trữ (nếu chưa có) và bind ServerSocket TCP thuần trên cổng port (9001). */
     private synchronized ServerSocket bind() throws IOException {
         Files.createDirectories(storageDir);

@@ -305,6 +305,46 @@ class ServerIntegrationTest {
     }
 
     @Test
+    void deliveredStatePersistsAndPushesWhenRecipientReturns() throws Exception {
+        try (TestClient a = new TestClient(); TestClient b = new TestClient()) {
+            User uA = a.registerAndLogin("0913500001", "Deliver A");
+            User uB = b.registerAndLogin("0913500002", "Deliver B");
+            Conversation conv = a.call(new Packet(PacketType.CONV_OPEN_DIRECT).put("peerId", uB.id))
+                    .get("conversation", Conversation.class);
+
+            // B đang online: response và history đều phải là DELIVERED, không chỉ trên object response.
+            Packet send1 = a.call(new Packet(PacketType.MSG_SEND)
+                    .put("convId", conv.id).put("kind", Message.KIND_TEXT).put("content", "online"));
+            Message m1 = send1.get("message", Message.class);
+            assertEquals(Message.STATE_DELIVERED, m1.deliveryState);
+            b.nextPush(PacketType.MSG_NEW);
+            Message hist1 = a.call(new Packet(PacketType.MSG_HISTORY).put("convId", conv.id).put("limit", 1))
+                    .getList("messages", Message.class).get(0);
+            assertTrue(hist1.delivered);
+            assertEquals(Message.STATE_DELIVERED, hist1.deliveryState);
+
+            // B offline: gửi SENT; B login lại phải nhận push MSG_DELIVERED cho A và history đổi DELIVERED.
+            assertTrue(b.call(new Packet(PacketType.LOGOUT)).isOk());
+            Packet send2 = a.call(new Packet(PacketType.MSG_SEND)
+                    .put("convId", conv.id).put("kind", Message.KIND_TEXT).put("content", "offline"));
+            Message m2 = send2.get("message", Message.class);
+            assertEquals(Message.STATE_SENT, m2.deliveryState);
+
+            assertTrue(b.call(new Packet(PacketType.LOGIN)
+                    .put("phone", "0913500002").put("password", "matkhau1")).isOk());
+            Packet deliveredPush = a.nextPush(PacketType.MSG_DELIVERED);
+            assertEquals(conv.id, deliveredPush.num("convId"));
+            assertEquals(m2.id, deliveredPush.num("msgId"));
+            assertEquals(uB.id, deliveredPush.num("userId"));
+
+            Message hist2 = a.call(new Packet(PacketType.MSG_HISTORY).put("convId", conv.id).put("limit", 1))
+                    .getList("messages", Message.class).get(0);
+            assertTrue(hist2.delivered);
+            assertEquals(Message.STATE_DELIVERED, hist2.deliveryState);
+        }
+    }
+
+    @Test
     void groupPermissionsAndNewMemberHistoryBoundaryG4() throws Exception {
         try (TestClient owner = new TestClient();
              TestClient m1 = new TestClient();
@@ -530,6 +570,17 @@ class ServerIntegrationTest {
             Message orig = owner.call(new Packet(PacketType.MSG_SEND)
                     .put("convId", g.id).put("kind", Message.KIND_TEXT).put("content", "Tin nhắn gốc để trả lời"))
                     .get("message", Message.class);
+
+            // Reply trỏ sang tin của hội thoại khác phải bị từ chối (chống rò rỉ replyPreview chéo hội thoại)
+            Conversation direct = owner.call(new Packet(PacketType.CONV_OPEN_DIRECT).put("peerId", u1.id))
+                    .get("conversation", Conversation.class);
+            Message otherConv = owner.call(new Packet(PacketType.MSG_SEND)
+                    .put("convId", direct.id).put("kind", Message.KIND_TEXT).put("content", "Tin ở hội thoại khác"))
+                    .get("message", Message.class);
+            Packet crossReply = m1.call(new Packet(PacketType.MSG_SEND)
+                    .put("convId", g.id).put("kind", Message.KIND_TEXT)
+                    .put("content", "Reply lậu").put("replyTo", otherConv.id));
+            assertFalse(crossReply.isOk(), "Không được reply xuyên hội thoại");
 
             Message reply = m1.call(new Packet(PacketType.MSG_SEND)
                     .put("convId", g.id).put("kind", Message.KIND_TEXT)

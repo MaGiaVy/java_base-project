@@ -1,6 +1,7 @@
 package com.zalolite.client;
 
 import com.formdev.flatlaf.FlatLightLaf;
+import com.zalolite.client.ui.EmojiAssets;
 import com.zalolite.client.ui.LoginFrame;
 import com.zalolite.client.ui.Theme;
 
@@ -31,6 +32,8 @@ public class ZaloApp {
         UIManager.put("ScrollBar.width", 7);
         UIManager.put("ScrollBar.thumb", new Color(0xC5CCD4));
         UIManager.put("defaultFont", Theme.uiFont(13f));
+        // Raster sẵn emoji SVG ngay khi mở app, trước cả login, để picker không khựng lần đầu.
+        EmojiAssets.warmUpAsync();
         // Khởi tạo cửa sổ LoginFrame trên luồng sự kiện Swing (EDT)
         SwingUtilities.invokeLater(() -> new LoginFrame().setVisible(true));
     }

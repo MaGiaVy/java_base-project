@@ -1,5 +1,6 @@
 package com.zalolite.client;
 
+import com.zalolite.common.Message;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -15,6 +16,7 @@ import java.nio.file.Path;
 import java.util.Random;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -41,7 +43,7 @@ class P2pTransferTest {
                     receiver.getListenPort(),
                     42L,
                     7L,
-                    "VOICE",
+                    Message.KIND_AUDIO,
                     srcPath.toFile(),
                     19,
                     (transferred, total) -> {
@@ -53,7 +55,7 @@ class P2pTransferTest {
             assertNotNull(received);
             assertEquals(42L, received.convId());
             assertEquals(7L, received.senderId());
-            assertEquals("VOICE", received.kind());
+            assertEquals(Message.KIND_AUDIO, received.kind());
             assertEquals("sample_clip.bin", received.fileName());
             assertEquals(payload.length, received.fileSize());
             assertEquals(19, received.durationSec());
@@ -102,6 +104,39 @@ class P2pTransferTest {
             assertFalse(received.fileName().contains(".."));
             assertFalse(Files.exists(tempDir.resolve("evil.txt")));
             assertArrayEquals(payload, Files.readAllBytes(savedPath));
+        } finally {
+            receiver.stop();
+        }
+    }
+
+    @Test
+    void canonicalTransferDoesNotOverwriteExistingCache(@TempDir Path tempDir) throws Exception {
+        Path cacheDir = tempDir.resolve("cache");
+        AtomicInteger receivedCount = new AtomicInteger();
+        P2pTransfer receiver = new P2pTransfer(cacheDir, r -> receivedCount.incrementAndGet());
+        receiver.start();
+        try {
+            String serverPath = "abc-123_video.mp4";
+            byte[] first = "first-content".getBytes(StandardCharsets.UTF_8);
+            Path src1 = tempDir.resolve("one.bin");
+            Files.write(src1, first);
+            P2pTransfer.sendDirect("127.0.0.1", receiver.getListenPort(), 42L, 7L,
+                    Message.KIND_FILE, src1.toFile(), 0, "tx1", serverPath, null);
+
+            File cached = MediaCache.fileFor(cacheDir, serverPath, "one.bin");
+            assertTrue(cached.isFile());
+            assertArrayEquals(first, Files.readAllBytes(cached.toPath()));
+
+            byte[] second = "second-content".getBytes(StandardCharsets.UTF_8);
+            Path src2 = tempDir.resolve("two.bin");
+            Files.write(src2, second);
+            assertThrows(IOException.class, () -> P2pTransfer.sendDirect(
+                    "127.0.0.1", receiver.getListenPort(), 42L, 7L,
+                    Message.KIND_FILE, src2.toFile(), 0, "tx2", serverPath, null));
+
+            assertEquals(1, receivedCount.get(), "Duplicate canonical transfer must not be accepted");
+            assertArrayEquals(first, Files.readAllBytes(cached.toPath()),
+                    "Existing cached content must stay unchanged");
         } finally {
             receiver.stop();
         }

@@ -53,6 +53,8 @@ public class Message {
 
     // Trạng thái chuyển phát, số người đã xem, kênh truyền (P2P/SERVER) và danh sách cảm xúc (userId -> emoji)
     public String deliveryState;
+    /** Đã có ít nhất một người nhận online kể từ khi gửi (lưu bền trong DB, khác seenCount). */
+    public boolean delivered;
     public int seenCount;
     public String transport; // "P2P" hoặc "SERVER" (nhãn hiển thị khi demo)
     public Map<Long, String> reactions = new LinkedHashMap<>();

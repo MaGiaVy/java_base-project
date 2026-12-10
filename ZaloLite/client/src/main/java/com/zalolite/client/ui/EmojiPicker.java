@@ -7,7 +7,7 @@ import java.awt.event.MouseEvent;
 import java.util.function.Consumer;
 
 /**
- * Popup chọn nhanh 36 biểu tượng cảm xúc (emoji) đầy đủ màu sắc (Twemoji PNG) theo lưới 6x6.
+ * Popup chọn nhanh 36 biểu tượng cảm xúc (emoji) đầy đủ màu sắc (Twemoji SVG, raster 3×) theo lưới 6x6.
  * Khi người dùng bấm vào một emoji, callback {@code onPick} chèn ký tự Unicode vào ô nhập tin nhắn.
  */
 public class EmojiPicker extends JPopupMenu {

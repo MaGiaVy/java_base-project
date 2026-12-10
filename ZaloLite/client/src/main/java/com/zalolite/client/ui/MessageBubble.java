@@ -40,6 +40,7 @@ public class MessageBubble extends JPanel {
     private final JPanel reactionsBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 2));
     private JLabel metaLabel;
     private VideoPlayerPane activeVideoPlayer;
+    private boolean videoActionPending;
 
     public MessageBubble(Message msg, long meId, boolean isGroup,
                          BiConsumer<Message, String> onReact, Consumer<Message> onRecall,
@@ -76,7 +77,7 @@ public class MessageBubble extends JPanel {
         JPanel center = new JPanel(new FlowLayout(FlowLayout.CENTER, 0, 2));
         center.setOpaque(false);
         Theme.PillLabel pill = new Theme.PillLabel(
-                msg.content == null ? "" : msg.content,
+                Theme.escapeHtml(msg.content == null ? "" : msg.content),
                 Theme.BUBBLE_OTHER, Theme.TEXT_MUTED, 11.5f, true);
         pill.setBorder(BorderFactory.createEmptyBorder(4, 12, 4, 12));
         center.add(pill);
@@ -103,7 +104,7 @@ public class MessageBubble extends JPanel {
         stack.setLayout(new BoxLayout(stack, BoxLayout.Y_AXIS));
 
         if (!mine && msg.senderName != null && !msg.senderName.isBlank()) {
-            JLabel sender = new JLabel(msg.senderName);
+            JLabel sender = new JLabel(Theme.escapeHtml(msg.senderName));
             sender.setFont(Theme.uiFont(Font.BOLD, 11.5f));
             sender.setForeground(Theme.TEXT_MUTED);
             sender.setAlignmentX(LEFT_ALIGNMENT);
@@ -175,10 +176,10 @@ public class MessageBubble extends JPanel {
                         BorderFactory.createMatteBorder(0, 3, 0, 0, Theme.PRIMARY_RED),
                         BorderFactory.createEmptyBorder(4, 8, 4, 8)));
                 quote.setAlignmentX(LEFT_ALIGNMENT);
-                JLabel qs = new JLabel(msg.replySender != null ? msg.replySender : "Trả lời");
+                JLabel qs = new JLabel(msg.replySender != null ? Theme.escapeHtml(msg.replySender) : "Trả lời");
                 qs.setFont(Theme.uiFont(Font.BOLD, 11f));
                 qs.setForeground(Theme.PRIMARY_RED);
-                JLabel qp = new JLabel(msg.replyPreview != null ? msg.replyPreview : "");
+                JLabel qp = new JLabel(msg.replyPreview != null ? Theme.escapeHtml(msg.replyPreview) : "");
                 qp.setFont(Theme.emojiFont(11.5f));
                 qp.setForeground(Theme.TEXT_DARK);
                 quote.add(qs);
@@ -220,40 +221,102 @@ public class MessageBubble extends JPanel {
         };
     }
 
-    /** Phát video MP4 trực tiếp ngay trên bong bóng (JavaFX MediaPlayer) kèm nút Tải về máy riêng. */
+    /**
+     * Thẻ video lười tải: chỉ khi người dùng bấm "Phát" hoặc "Lưu video" mới gọi resolver.
+     * Nhờ vậy mở lịch sử 30 tin có video không tự kéo toàn bộ video về máy.
+     * Sau khi có file, trình phát được tạo và tự phát ngay; nút "Lưu video" luôn hiện rõ.
+     */
     private JComponent buildInlineVideoCard(boolean mine, Color fg) {
-        JPanel box = new JPanel(new BorderLayout(0, 4));
+        JPanel box = new JPanel(new BorderLayout(0, 6));
         box.setOpaque(false);
-        JLabel status = new JLabel("🎬 Đang chuẩn bị trình phát video...");
-        status.setFont(Theme.emojiFont(12f));
-        status.setForeground(fg);
-        box.add(status, BorderLayout.CENTER);
 
-        if (mediaResolver != null) {
-            mediaResolver.accept(msg, file -> {
-                box.removeAll();
-                if (file == null) {
-                    JLabel miss = new JLabel("🎬 " + (msg.fileName == null ? "Video" : msg.fileName) + " (chỉ lưu cục bộ P2P)");
-                    miss.setFont(Theme.emojiFont(12f));
-                    miss.setForeground(fg);
-                    box.add(miss, BorderLayout.CENTER);
-                } else {
+        String rawName = (msg.fileName == null || msg.fileName.isBlank()) ? "Video" : msg.fileName;
+        String shortName = rawName.length() > 24 ? rawName.substring(0, 23) + "…" : rawName;
+        String name = Theme.escapeHtml(shortName);
+        String size = msg.fileSize > 0 ? " · " + formatFileSize(msg.fileSize) : "";
+        String transport = "P2P".equalsIgnoreCase(msg.transport) ? " · ⚡ P2P" : " · Server";
+
+        // Chỉ tên (đã rút gọn) nằm ở dòng tiêu đề; dung lượng/transport xuống dòng phụ để không bị cắt ở 125% DPI.
+        JLabel title = new JLabel("🎬 " + name);
+        title.setFont(Theme.emojiFont(Font.BOLD, 12.5f));
+        title.setForeground(fg);
+        title.setToolTipText(rawName + size + transport);
+        title.setBorder(BorderFactory.createEmptyBorder(0, 0, 0, 2));
+
+        JLabel status = new JLabel(mediaResolver == null
+                ? "Không thể tải video." + size + transport
+                : "Bấm Phát để tải và xem ngay" + size + transport);
+        status.setFont(Theme.emojiFont(11f));
+        status.setForeground(Theme.TEXT_MUTED);
+
+        JPanel info = new JPanel();
+        info.setOpaque(false);
+        info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
+        title.setAlignmentX(LEFT_ALIGNMENT);
+        status.setAlignmentX(LEFT_ALIGNMENT);
+        info.add(title);
+        info.add(status);
+        box.add(info, BorderLayout.NORTH);
+
+        JButton playBtn = Theme.primaryButton("▶ Phát");
+        playBtn.setFont(Theme.emojiFont(Font.BOLD, 12f));
+        JButton saveBtn = Theme.softButton("💾 Lưu video");
+        saveBtn.setFont(Theme.emojiFont(Font.BOLD, 12f));
+
+        playBtn.addActionListener(e -> resolveVideoForAction(playBtn, status,
+                "Đang tải video để phát...", file -> {
                     if (activeVideoPlayer != null) activeVideoPlayer.dispose();
-                    activeVideoPlayer = new VideoPlayerPane(
-                            file,
-                            msg.fileName != null ? msg.fileName : file.getName(),
-                            msg.fileSize > 0 ? msg.fileSize : file.length(),
-                            () -> MediaViewer.saveFileAs(MessageBubble.this, file, msg.fileName),
-                            () -> MediaViewer.openWithSystemPlayer(MessageBubble.this, file)
-                    );
-                    box.add(activeVideoPlayer, BorderLayout.CENTER);
-                }
-                box.revalidate();
-                box.repaint();
-                MessageBubble.this.revalidate();
-            });
-        }
+                    VideoPlayerPane player = new VideoPlayerPane(
+                            file, rawName, msg.fileSize > 0 ? msg.fileSize : file.length(),
+                            () -> MediaViewer.saveFileAs(MessageBubble.this, file, rawName),
+                            () -> MediaViewer.openWithSystemPlayer(MessageBubble.this, file));
+                    activeVideoPlayer = player;
+                    box.removeAll();
+                    box.add(player, BorderLayout.CENTER);
+                    box.revalidate();
+                    box.repaint();
+                    MessageBubble.this.revalidate();
+                    SwingUtilities.invokeLater(player::play);
+                }));
+
+        saveBtn.addActionListener(e -> resolveVideoForAction(saveBtn, status,
+                "Đang tải video để lưu...", file ->
+                        MediaViewer.saveFileAs(MessageBubble.this, file, rawName)));
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.LEFT, 8, 0));
+        actions.setOpaque(false);
+        actions.add(playBtn);
+        actions.add(saveBtn);
+        box.add(actions, BorderLayout.CENTER);
         return box;
+    }
+
+    /** Tải video theo nhu cầu rồi chạy hành động; hiển thị trạng thái ngay trong bubble. */
+    private void resolveVideoForAction(JButton trigger, JLabel status, String downloadingText, Consumer<File> action) {
+        if (mediaResolver == null) {
+            status.setText("Không thể tải video trên phiên bản này.");
+            return;
+        }
+        if (videoActionPending) return;
+        videoActionPending = true;
+        trigger.setEnabled(false);
+        status.setText(downloadingText);
+        try {
+            mediaResolver.accept(msg, file -> {
+                videoActionPending = false;
+                trigger.setEnabled(true);
+                if (file == null) {
+                    status.setText("Không tải được video. Kiểm tra kết nối rồi thử lại.");
+                    return;
+                }
+                status.setText("Sẵn sàng.");
+                action.accept(file);
+            });
+        } catch (RuntimeException ex) {
+            videoActionPending = false;
+            trigger.setEnabled(true);
+            status.setText("Không tải được video. Kiểm tra kết nối rồi thử lại.");
+        }
     }
 
     private JComponent buildFileWithDownloadCard(boolean mine, Color fg) {
@@ -261,15 +324,16 @@ public class MessageBubble extends JPanel {
         box.setOpaque(false);
         String name = (msg.fileName == null || msg.fileName.isBlank()) ? "Tệp đính kèm" : msg.fileName;
         String meta = msg.fileSize > 0 ? formatFileSize(msg.fileSize) : "";
-        JLabel title = new JLabel("📎 " + name + (meta.isEmpty() ? "" : " (" + meta + ")"));
+        JLabel title = new JLabel("📎 " + Theme.escapeHtml(name) + (meta.isEmpty() ? "" : " (" + meta + ")"));
         title.setFont(Theme.emojiFont(Font.BOLD, 12.5f));
         title.setForeground(fg);
 
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         btns.setOpaque(false);
-        JButton openBtn = Theme.primaryButton("📂 Mở");
+        JButton openBtn = Theme.primaryButton("📂 Mở bằng trình phát");
         openBtn.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
-        JButton dlBtn = Theme.softButton("⬇ Tải về");
+        openBtn.setToolTipText("Mở tệp bằng trình phát hệ thống");
+        JButton dlBtn = Theme.softButton("⬇ Lưu về máy");
         dlBtn.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
 
         openBtn.addActionListener(e -> {
@@ -310,7 +374,7 @@ public class MessageBubble extends JPanel {
         box.add(imgLbl);
 
         if (msg.fileName != null && !msg.fileName.isBlank()) {
-            JLabel cap = new JLabel(msg.fileName + (msg.fileSize > 0 ? " (" + formatFileSize(msg.fileSize) + ")" : ""));
+            JLabel cap = new JLabel(Theme.escapeHtml(msg.fileName) + (msg.fileSize > 0 ? " (" + formatFileSize(msg.fileSize) + ")" : ""));
             cap.setFont(Theme.uiFont(11f));
             cap.setForeground(Theme.TEXT_MUTED);
             cap.setBorder(BorderFactory.createEmptyBorder(4, 0, 0, 0));
@@ -321,7 +385,7 @@ public class MessageBubble extends JPanel {
         if (mediaResolver != null) {
             mediaResolver.accept(msg, file -> {
                 if (file == null) {
-                    imgLbl.setText("🖼️ " + (msg.fileName == null ? "Hình ảnh" : msg.fileName) + " (chỉ lưu cục bộ P2P)");
+                    imgLbl.setText("🖼️ " + Theme.escapeHtml(msg.fileName == null ? "Hình ảnh" : msg.fileName) + " (chỉ lưu cục bộ P2P)");
                     return;
                 }
                 Theme.runAsync(
@@ -340,7 +404,7 @@ public class MessageBubble extends JPanel {
                                     }
                                 });
                             } else {
-                                imgLbl.setText("🖼️ " + (msg.fileName == null ? "Hình ảnh" : msg.fileName));
+                                imgLbl.setText("🖼️ " + Theme.escapeHtml(msg.fileName == null ? "Hình ảnh" : msg.fileName));
                             }
                             revalidate();
                             repaint();
@@ -438,10 +502,10 @@ public class MessageBubble extends JPanel {
                     card.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
                     card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                     card.setAlignmentX(LEFT_ALIGNMENT);
-                    JLabel t = new JLabel("🔗 " + preview.title());
+                    JLabel t = new JLabel("🔗 " + Theme.escapeHtml(preview.title()));
                     t.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
                     t.setForeground(Theme.TEXT_DARK);
-                    JLabel h = new JLabel(preview.host());
+                    JLabel h = new JLabel(Theme.escapeHtml(preview.host()));
                     h.setFont(Theme.uiFont(10.5f));
                     h.setForeground(Theme.TEXT_MUTED);
                     card.add(t);
@@ -582,7 +646,8 @@ public class MessageBubble extends JPanel {
                 pill.setBorder(BorderFactory.createEmptyBorder(1, 5, 1, 5));
                 pill.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
                 ImageIcon ic = EmojiAssets.icon(em, 14);
-                JLabel lbl = ic != null ? new JLabel(String.valueOf(c), ic, SwingConstants.LEFT) : new JLabel(em + " " + c);
+                JLabel lbl = ic != null ? new JLabel(String.valueOf(c), ic, SwingConstants.LEFT)
+                        : new JLabel(Theme.escapeHtml(em) + " " + c);
                 lbl.setFont(Theme.uiFont(Font.BOLD, 11f));
                 lbl.setForeground(Theme.TEXT_DARK);
                 pill.add(lbl);

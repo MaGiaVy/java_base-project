@@ -32,6 +32,15 @@ class EmojiAssetsTest {
     }
 
     @Test
+    void svgIsRasterizedAtSupersampledResolution() {
+        ImageIcon icon = EmojiAssets.icon("😀", 20);
+        assertNotNull(icon);
+        // Ảnh nguồn phải là bản raster 96×96 từ SVG, không phải PNG 72 px bị thu nhỏ.
+        assertEquals(96, icon.getImage().getWidth(null), "Emoji phải được raster hoá từ SVG ở 96 px");
+        assertEquals(96, icon.getImage().getHeight(null), "Emoji phải được raster hoá từ SVG ở 96 px");
+    }
+
+    @Test
     void insertRichTextReplacesEmojisWithIconAttributes() {
         JTextPane pane = new JTextPane();
         Color mentionColor = Theme.PRIMARY_PURPLE;

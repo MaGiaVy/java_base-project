@@ -11,12 +11,16 @@ import com.zalolite.server.dao.MessageDao;
 import com.zalolite.server.dao.OtpDao;
 import com.zalolite.server.dao.UserDao;
 
-import java.io.BufferedReader;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLSocket;
+import java.io.BufferedInputStream;
 import java.io.BufferedWriter;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStreamReader;
+import java.io.InputStream;
 import java.io.OutputStreamWriter;
 import java.net.Socket;
+import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.sql.SQLException;
@@ -51,6 +55,8 @@ public class ClientHandler implements Runnable {
     private final MessageDao messages;
     private final OtpDao otps;
     private final MailOtpService mailOtp;
+    /** FileServer dùng để xóa tệp khi thu hồi tin; null nếu server chạy không kèm FileServer (unit test). */
+    private final FileServer fileServer;
     private BufferedWriter out;
     private User me; // null khi chưa đăng nhập
 
@@ -58,6 +64,13 @@ public class ClientHandler implements Runnable {
     public ClientHandler(Socket socket, SessionRegistry sessions, UserDao users,
                          FriendDao friends, ConversationDao convs, MessageDao messages,
                          OtpDao otps, MailOtpService mailOtp) {
+        this(socket, sessions, users, friends, convs, messages, otps, mailOtp, null);
+    }
+
+    /** Khởi tạo đầy đủ, kèm FileServer để thu hồi tệp đính kèm. */
+    public ClientHandler(Socket socket, SessionRegistry sessions, UserDao users,
+                         FriendDao friends, ConversationDao convs, MessageDao messages,
+                         OtpDao otps, MailOtpService mailOtp, FileServer fileServer) {
         this.socket = socket;
         this.sessions = sessions;
         this.users = users;
@@ -66,6 +79,7 @@ public class ClientHandler implements Runnable {
         this.messages = messages;
         this.otps = otps;
         this.mailOtp = mailOtp;
+        this.fileServer = fileServer;
     }
 
     /**
@@ -75,17 +89,24 @@ public class ClientHandler implements Runnable {
      */
     @Override
     public void run() {
-        try (socket;
-             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
-            out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
-            String line;
-            // [NHẬN] Đọc từng dòng JSON kết thúc bằng '\n' từ kênh TCP/TLS của Client (trả null khi Client đóng kết nối)
-            while ((line = in.readLine()) != null) {
-                // [XỬ LÝ] Chặn gói tin vượt quá 64KB
-                if (line.length() > MAX_LINE) {
-                    send(Packet.error(null, "Gói tin quá lớn"));
-                    continue;
+        String remote = String.valueOf(socket.getRemoteSocketAddress());
+        try (socket) {
+            // TLS handshake chủ động + timeout: client mở TCP rồi im lặng không được giữ thread vô hạn.
+            if (socket instanceof SSLSocket ssl) {
+                ssl.setSoTimeout(10_000);
+                try {
+                    ssl.startHandshake();
+                } catch (SSLException e) {
+                    System.err.println("[TLS-FAIL] " + remote + " " + e.getMessage());
+                    return;
                 }
+                ssl.setSoTimeout(0);
+            }
+            out = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
+            InputStream raw = new BufferedInputStream(socket.getInputStream(), 8192);
+            String line;
+            // [NHẬN] Đọc từng dòng JSON, chặn ngay khi vượt 64KB thay vì đợi readLine() cấp phát cả dòng.
+            while ((line = readLineLimited(raw, MAX_LINE)) != null) {
                 Packet req;
                 try {
                     // [NHẬN] Giải mã chuỗi JSON thành đối tượng Packet
@@ -104,8 +125,10 @@ public class ClientHandler implements Runnable {
                     send(Packet.error(req, "Lỗi máy chủ"));
                 }
             }
+        } catch (SocketException e) {
+            if (!socket.isClosed()) System.err.println("[INFO] Kết nối " + remote + " đóng: " + e.getMessage());
         } catch (IOException e) {
-            // client ngắt kết nối
+            System.err.println("[INFO] Kết nối " + remote + " lỗi: " + e.getMessage());
         } finally {
             // [XỬ LÝ] Dọn phiên đăng nhập khi mất kết nối và thông báo offline tới bạn bè nếu hết thiết bị online
             if (me != null) {
@@ -116,6 +139,24 @@ public class ClientHandler implements Runnable {
                 System.out.println("[INFO] " + oldPhone + " đã thoát");
             }
         }
+    }
+
+    /**
+     * Đọc một dòng UTF-8 có giới hạn byte. Khác {@code BufferedReader.readLine()}, hàm này ném lỗi
+     * ngay khi vượt {@code maxBytes}, nên client chưa đăng nhập không thể gửi một dòng khổng lồ để OOM server.
+     */
+    private static String readLineLimited(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream buf = new ByteArrayOutputStream(256);
+        int b;
+        while ((b = in.read()) != -1) {
+            if (b == '\n') break;
+            if (b != '\r') buf.write(b);
+            if (buf.size() > maxBytes) {
+                throw new IOException("Dòng JSON vượt quá " + maxBytes + " byte");
+            }
+        }
+        if (b == -1 && buf.size() == 0) return null;
+        return buf.toString(StandardCharsets.UTF_8);
     }
 
     /** [XỬ LÝ] Kiểm tra xác thực (chỉ 4 gói công khai được phép chạy khi chưa đăng nhập) và điều phối theo PacketType. */
@@ -216,7 +257,29 @@ public class ClientHandler implements Runnable {
         // [GỬI] Trả RESPONSE ok kèm đối tượng User đã đăng nhập
         send(Packet.ok(req).put("user", u));
         // [GỬI] Nếu user vừa chuyển từ offline -> online thì đẩy gói PRESENCE tới tất cả bạn bè đang online
-        if (becameOnline) notifyPresence(u.id, true);
+        if (becameOnline) {
+            notifyPresence(u.id, true);
+            markPendingDelivered(u.id);
+        }
+    }
+
+    /**
+     * [XỬ LÝ] [GỬI] Khi người nhận online lại: đánh dấu các tin họ chưa nhận là DELIVERED trong DB
+     * và bắn MSG_DELIVERED cho người gửi đang online để UI đổi "✓" thành "✓✓" ngay lập tức.
+     */
+    private void markPendingDelivered(long userId) {
+        try {
+            for (MessageDao.DeliveredNotice n : messages.markDeliveredForUser(userId)) {
+                if (sessions.isOnline(n.senderId())) {
+                    sessions.sendToAll(List.of(n.senderId()), new Packet(PacketType.MSG_DELIVERED)
+                            .put("convId", n.convId())
+                            .put("msgId", n.msgId())
+                            .put("userId", userId));
+                }
+            }
+        } catch (SQLException e) {
+            System.err.println("[ERROR] MSG_DELIVERED: " + e);
+        }
     }
 
     /** [XỬ LÝ] [GỬI] Xử lý LOGOUT: gỡ phiên khỏi SessionRegistry, phát PRESENCE offline nếu hết phiên và trả RESPONSE ok. */
@@ -674,6 +737,21 @@ public class ClientHandler implements Runnable {
             send(Packet.error(req, "Nội dung tin nhắn không được trống"));
             return;
         }
+        long fileSize = req.num("fileSize");
+        long duration = req.num("durationSec");
+        String filePath = req.str("filePath");
+        if (fileSize < 0 || fileSize > FileServer.MAX_FILE_SIZE) {
+            send(Packet.error(req, "Kích thước tệp không hợp lệ"));
+            return;
+        }
+        if (duration < 0 || duration > 86_400) {
+            send(Packet.error(req, "Thời lượng tệp không hợp lệ"));
+            return;
+        }
+        if (filePath != null && filePath.length() > 300) {
+            send(Packet.error(req, "Đường dẫn tệp không hợp lệ"));
+            return;
+        }
 
         Message m = new Message();
         m.convId = convId;
@@ -681,12 +759,19 @@ public class ClientHandler implements Runnable {
         m.senderName = me.name;
         m.kind = kind;
         m.content = content;
-        m.filePath = req.str("filePath");
+        m.filePath = filePath;
         m.fileName = req.str("fileName");
-        m.fileSize = req.num("fileSize");
-        m.durationSec = (int) req.num("durationSec");
+        m.fileSize = fileSize;
+        m.durationSec = (int) duration;
         long replyTo = req.num("replyTo");
-        m.replyTo = replyTo > 0 ? replyTo : null;
+        if (replyTo > 0) {
+            // [XỬ LÝ] Tin được reply phải thuộc đúng hội thoại; nếu không, replyPreview sẽ rò rỉ nội dung hội thoại khác.
+            if (!messages.existsInConversation(replyTo, convId)) {
+                send(Packet.error(req, "Tin nhắn được trả lời không thuộc hội thoại này"));
+                return;
+            }
+            m.replyTo = replyTo;
+        }
         m.forwarded = req.bool("forwarded");
         String transport = trim(req.str("transport"));
         m.transport = (transport == null || transport.isEmpty()) ? "SERVER" : transport;
@@ -695,7 +780,14 @@ public class ClientHandler implements Runnable {
         messages.save(m);
         List<Long> memberIds = convs.getMemberIds(convId);
         boolean anyOtherOnline = memberIds.stream().anyMatch(id -> id != me.id && sessions.isOnline(id));
-        m.deliveryState = anyOtherOnline ? Message.STATE_DELIVERED : Message.STATE_SENT;
+        if (anyOtherOnline) {
+            // Lưu bền trạng thái DELIVERED: trước đây chỉ gắn trên object trả về nên mở lại chat bị tụt về SENT.
+            messages.markDelivered(m.id);
+            m.delivered = true;
+            m.deliveryState = Message.STATE_DELIVERED;
+        } else {
+            m.deliveryState = Message.STATE_SENT;
+        }
         convs.updateLastRead(convId, me.id, m.id);
 
         // [GỬI] Trả RESPONSE kèm đối tượng Message (đã có id, createdAt) về cho người gửi
@@ -725,10 +817,17 @@ public class ClientHandler implements Runnable {
     /** [XỬ LÝ] [GỬI] Xử lý MSG_RECALL: thu hồi tin nhắn của chính mình trong MessageDao và đẩy MSG_RECALLED tới toàn bộ hội thoại. */
     private void msgRecall(Packet req) throws Exception {
         long msgId = req.num("msgId");
+        // Lấy fileId trước khi recall (sau đó content bị NULL nhưng file_path vẫn còn).
+        String fileId = messages.filePathForSender(msgId, me.id);
         long convId = messages.recall(msgId, me.id);
         if (convId == 0) {
             send(Packet.error(req, "Không thể thu hồi tin nhắn này"));
             return;
+        }
+        // [XỬ LÝ] Thu hồi file đính kèm: xóa khỏi FileServer để không tải lại được sau khi recall.
+        if (fileServer != null && fileId != null && !fileId.isBlank()
+                && !fileId.startsWith("p2p://") && !fileServer.deleteStored(fileId)) {
+            System.err.println("[WARN] Không xóa được tệp thu hồi: " + fileId);
         }
         send(Packet.ok(req));
         // [GỬI] Đẩy thông báo thu hồi tới mọi thành viên đang online
@@ -740,6 +839,11 @@ public class ClientHandler implements Runnable {
     private void msgReact(Packet req) throws Exception {
         long msgId = req.num("msgId");
         String emoji = req.str("emoji");
+        // emoji rỗng = gỡ cảm xúc; còn lại phải vừa cột VARCHAR(16), tránh PSQLException và HTML injection.
+        if (emoji != null && !emoji.isBlank() && emoji.length() > 16) {
+            send(Packet.error(req, "Biểu tượng cảm xúc quá dài"));
+            return;
+        }
         long convId = messages.react(msgId, me.id, emoji);
         if (convId == 0) {
             send(Packet.error(req, "Không tìm thấy tin nhắn"));

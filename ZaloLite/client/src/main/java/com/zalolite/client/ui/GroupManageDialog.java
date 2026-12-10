@@ -51,7 +51,7 @@ public class GroupManageDialog extends JDialog {
 
         JPanel header = new JPanel(new BorderLayout(8, 0));
         header.setOpaque(false);
-        nameLabel.setText(conv.name);
+        nameLabel.setText(Theme.escapeHtml(conv.name == null ? "" : conv.name));
         nameLabel.setFont(Theme.uiFont(Font.BOLD, 16f));
         nameLabel.setForeground(Theme.TEXT_DARK);
         header.add(nameLabel, BorderLayout.CENTER);
@@ -146,7 +146,7 @@ public class GroupManageDialog extends JDialog {
         JPanel info = new JPanel(new GridLayout(0, 1));
         info.setOpaque(false);
         String label = m.user.name + (m.user.id == me.id ? " (Bạn)" : "");
-        JLabel name = new JLabel(label);
+        JLabel name = new JLabel(Theme.escapeHtml(label));
         name.setFont(Theme.uiFont(Font.BOLD, 13f));
         name.setForeground(Theme.TEXT_DARK);
         info.add(name);
@@ -187,7 +187,7 @@ public class GroupManageDialog extends JDialog {
                         return;
                     }
                     conv.name = trimmed;
-                    nameLabel.setText(trimmed);
+                    nameLabel.setText(Theme.escapeHtml(trimmed));
                     setTitle("Quản lý nhóm - " + trimmed);
                     if (onRenamed != null) onRenamed.accept(trimmed);
                 },

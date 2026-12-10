@@ -3,6 +3,7 @@ package com.zalolite.client.ui;
 import com.zalolite.client.AudioHelper;
 import com.zalolite.client.Connection;
 import com.zalolite.client.FileTransfer;
+import com.zalolite.client.MediaCache;
 import com.zalolite.client.P2pTransfer;
 import com.zalolite.common.Conversation;
 import com.zalolite.common.Member;
@@ -33,6 +34,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -144,7 +146,7 @@ public class ChatPanel extends JPanel {
 
         JPanel titleBox = new JPanel(new GridLayout(0, 1));
         titleBox.setOpaque(false);
-        titleLabel.setText(conv.name);
+        titleLabel.setText(Theme.escapeHtml(conv.name));
         titleLabel.setFont(Theme.uiFont(Font.BOLD, 15f));
         titleLabel.setForeground(Theme.TEXT_DARK);
         subtitleLabel.setFont(Theme.uiFont(12f));
@@ -442,7 +444,7 @@ public class ChatPanel extends JPanel {
         conv.pinnedMsgId = updated.pinnedMsgId;
         conv.pinnedMsgSender = updated.pinnedMsgSender;
         conv.pinnedMsgPreview = updated.pinnedMsgPreview;
-        titleLabel.setText(conv.name);
+        titleLabel.setText(Theme.escapeHtml(conv.name));
         headerAvatar.setNameAndColor(
                 conv.name,
                 Theme.avatarColor(conv.isGroup ? conv.id : conv.peerId, conv.isGroup),
@@ -533,7 +535,7 @@ public class ChatPanel extends JPanel {
                     } else {
                         List<Message> found = res.getList("messages", Message.class);
                         if (found.isEmpty()) {
-                            JLabel empty = new JLabel("  Không tìm thấy tin nhắn nào khớp \"" + q + "\"");
+                            JLabel empty = new JLabel("  Không tìm thấy tin nhắn nào khớp \"" + Theme.escapeHtml(q) + "\"");
                             empty.setForeground(Theme.TEXT_MUTED);
                             searchResultsPanel.add(empty);
                         } else {
@@ -575,7 +577,7 @@ public class ChatPanel extends JPanel {
         Frame owner = (Frame) SwingUtilities.getWindowAncestor(this);
         new GroupManageDialog(owner, conn, me, conv, newName -> {
             conv.name = newName;
-            titleLabel.setText(newName);
+            titleLabel.setText(Theme.escapeHtml(newName));
             if (onGroupRenamed != null) onGroupRenamed.accept(newName);
         }, () -> {
             if (onGroupLeft != null) onGroupLeft.run();
@@ -781,9 +783,12 @@ public class ChatPanel extends JPanel {
             String lower = f.getName().toLowerCase();
             if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".gif")) {
                 sendMediaFile(f, Message.KIND_IMAGE, 0);
-            } else if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv")
-                    || lower.endsWith(".avi") || lower.endsWith(".webm")) {
+            } else if (isInlineVideo(lower)) {
                 sendMediaFile(f, Message.KIND_VIDEO, 0);
+            } else if (lower.endsWith(".mov") || lower.endsWith(".mkv")
+                    || lower.endsWith(".avi") || lower.endsWith(".webm")) {
+                // JavaFX Media không đảm bảo đọc các container này; gửi dạng tệp để người nhận tải/mở bằng player máy.
+                sendMediaFile(f, Message.KIND_FILE, 0);
             } else if (lower.endsWith(".wav")) {
                 int dur = 0;
                 try { dur = AudioHelper.wavDurationSec(f); } catch (Exception ignored) {}
@@ -946,11 +951,12 @@ public class ChatPanel extends JPanel {
     }
 
     /**
-     * [UI -> GỬI] Quy trình gửi file/ảnh/video/voice lai (Hybrid P2P -> Server fallback):
-     *  1) Nếu là chat 1-1 (không phải nhóm/Cloud): hỏi server {@code P2P_LOOKUP} để lấy IP + cổng P2P đối phương,
-     *     thử truyền thẳng qua {@link P2pTransfer#sendDirect} (timeout 1.5s).
-     *  2) Nếu đối phương offline hoặc tường lửa chặn: tự động fallback tải lên FileServer TCP :9001 qua {@link FileTransfer#upload}.
-     *  3) Cuối cùng gửi gói metadata {@code MSG_SEND} qua TLS (:9000) kèm nhãn {@code transport} ("P2P" hoặc "SERVER").
+     * [UI -> GỬI] Quy trình gửi file/ảnh/video/voice (canonical server + P2P tăng tốc):
+     *  1) Luôn tải bản gốc lên FileServer TCP :9001 trước để có bản lưu bền vững.
+     *     Nhờ vậy người nhận có thể xem/lưu lại sau khi restart, chuyển tiếp, hoặc mở trên thiết bị khác.
+     *  2) Nếu là chat 1-1 và đối phương đang online, thử gửi thêm qua {@link P2pTransfer#sendDirect}
+     *     để người nhận có file ngay; P2P chỉ là đường tăng tốc, không phải nơi lưu duy nhất.
+     *  3) Gửi metadata {@code MSG_SEND} với {@code filePath} = fileId canonical của server.
      */
     private void sendMediaFile(File file, String kind, int durationSec) {
         if (file == null || !file.isFile()) return;
@@ -961,40 +967,36 @@ public class ChatPanel extends JPanel {
         showProgress("Đang chuẩn bị " + file.getName(), 0, file.length());
         Theme.runAsync(() -> {
             String transport = "SERVER";
-            String filePath = null;
+            String transferId = UUID.randomUUID().toString();
 
-            // 1. [GỬI] Ưu tiên P2P trực tiếp cho chat 1-1 (bỏ qua Cloud của tôi)
+            // 1. [GỬI] Bản canonical trên FileServer — đây là nguồn tải lại khi P2P lỗi/restart.
+            String filePath = FileTransfer.upload(conn.getHost(), conn.getFilePort(), file,
+                    (d, t) -> showProgress("Đang gửi (Server): " + file.getName(), d, t));
+            if (localMediaFiles != null) {
+                localMediaFiles.put(filePath, file);
+            }
+
+            // 2. [GỬI] P2P chỉ là fast-path cho chat 1-1; lỗi P2P không làm mất tin nhắn.
             if (!conv.isGroup && !conv.isCloud && conv.peerId > 0) {
                 try {
-                    // Hỏi server IP + cổng P2P đang lắng nghe của đối phương
                     Packet lk = conn.request(new Packet(PacketType.P2P_LOOKUP).put("userId", conv.peerId));
                     if (lk.isOk() && lk.bool("online")) {
                         String ip = lk.str("ip");
                         int port = (int) lk.num("port");
                         if (ip != null && port > 0) {
-                            // [CỔNG/GIAO THỨC] Truyền file TCP trực tiếp tới ip:port P2P của đối phương
                             P2pTransfer.sendDirect(ip, port, conv.id, me.id, kind, file, durationSec,
-                                    (d, t) -> showProgress("⚡ P2P: " + file.getName(), d, t));
+                                    transferId, filePath,
+                                    (d, t) -> showProgress("⚡ P2P (bản server đã sẵn sàng): " + file.getName(), d, t));
                             transport = "P2P";
-                            filePath = "p2p://" + conv.id + "/" + P2pTransfer.sanitizeFileName(file.getName());
                         }
                     }
-                } catch (Exception ignored) {
-                    // Tự động rơi về Server nếu P2P timeout / Firewall chặn
+                } catch (Exception ex) {
+                    // Ghi log để biết vì sao rơi về Server; vẫn giữ transport=SERVER.
+                    System.err.println("[INFO] P2P không khả dụng, dùng bản server: " + ex.getMessage());
                 }
             }
 
-            // 2. [GỬI] Fallback tải file lên FileServer TCP cổng 9001
-            if (filePath == null) {
-                transport = "SERVER";
-                filePath = FileTransfer.upload(conn.getHost(), conn.getFilePort(), file,
-                        (d, t) -> showProgress("Đang gửi (Server): " + file.getName(), d, t));
-            }
-            if (localMediaFiles != null) {
-                localMediaFiles.put(filePath, file);
-            }
-
-            // 3. [GỬI] Gửi gói tin metadata MSG_SEND qua kênh TLS (:9000) để lưu lịch sử và thông báo người nhận
+            // 3. [GỬI] Metadata MSG_SEND; filePath luôn là fileId server để có thể tải lại bất cứ lúc nào.
             Packet req = new Packet(PacketType.MSG_SEND)
                     .put("convId", conv.id)
                     .put("kind", kind)
@@ -1003,6 +1005,7 @@ public class ChatPanel extends JPanel {
                     .put("fileName", file.getName())
                     .put("fileSize", file.length())
                     .put("durationSec", durationSec)
+                    .put("transferId", transferId)
                     .put("transport", transport);
             return conn.request(req);
         }, res -> {
@@ -1023,8 +1026,12 @@ public class ChatPanel extends JPanel {
     }
 
     /**
-     * [NHẬN] Tìm file đính kèm theo thứ tự: cache RAM/P2P cục bộ -> cache đĩa tạm -> tải từ FileServer TCP :9001
-     * ({@link FileTransfer#download}) rồi trả về {@link MessageBubble} để hiển thị ảnh / mở file / phát âm thanh.
+     * [NHẬN] Tìm file đính kèm theo thứ tự:
+     *  1) map RAM (file vừa gửi/vừa nhận P2P),
+     *  2) cache bền vững {@link MediaCache} (mở lại app vẫn còn),
+     *  3) tải từ FileServer TCP :9001 ({@link FileTransfer#download}).
+     * Không tự tải media khi mới dựng bubble: {@link MessageBubble} chỉ gọi hàm này khi người dùng
+     * bấm "Phát"/"Lưu video", nhờ đó mở lịch sử nhiều video không kéo cả trăm MB.
      */
     private void resolveMediaFile(Message m, Consumer<File> onReady) {
         if (m == null || m.filePath == null || m.filePath.isBlank()) {
@@ -1032,17 +1039,19 @@ public class ChatPanel extends JPanel {
             return;
         }
         File local = localMediaFiles == null ? null : localMediaFiles.get(m.filePath);
-        if (local != null && local.isFile()) {
+        if (local != null && local.isFile()
+                && (m.fileSize <= 0 || local.length() == m.fileSize)) {
             onReady.accept(local);
             return;
         }
         if (m.filePath.startsWith("p2p://")) {
-            // Không hiện JOptionPane để tránh bão popup khi mở lại lịch sử nhiều ảnh P2P cũ
+            // Tin nhắn cũ chỉ có cache P2P trong RAM; không còn file thì báo để người dùng yêu cầu gửi lại.
             onReady.accept(null);
             return;
         }
-        File cached = FileTransfer.cacheFile(m.filePath, m.fileName == null ? "file" : m.fileName);
-        if (cached.isFile() && (m.fileSize <= 0 || cached.length() == m.fileSize)) {
+        // Cache bền vững: tên file băm từ fileId nên hai video cùng tên không ghi đè nhau.
+        File cached = MediaCache.fileFor(m.filePath, m.fileName == null ? "file" : m.fileName);
+        if (MediaCache.isUsable(cached, m.fileSize)) {
             if (localMediaFiles != null) localMediaFiles.put(m.filePath, cached);
             onReady.accept(cached);
             return;
@@ -1068,7 +1077,7 @@ public class ChatPanel extends JPanel {
         String who = m.senderName != null ? m.senderName : "Tin nhắn";
         String body = m.content != null ? m.content : (m.fileName != null ? m.fileName : "");
         if (body.length() > 60) body = body.substring(0, 60) + "…";
-        replyBarLabel.setText("↩ Đang trả lời " + who + ": " + body);
+        replyBarLabel.setText("↩ Đang trả lời " + Theme.escapeHtml(who) + ": " + Theme.escapeHtml(body));
         replyBar.setVisible(true);
         inputField.requestFocusInWindow();
         revalidate();
@@ -1095,16 +1104,15 @@ public class ChatPanel extends JPanel {
         Theme.runAsync(
                 () -> {
                     String fp = m.filePath;
-                    String tr = m.transport;
-                    // Nếu tin gốc là P2P, tải lên FileServer để hội thoại đích nhận được đầy đủ
+                    String tr = "SERVER";
+                    // Tin nhắn cũ dùng p2p:// cần đưa lên FileServer trước; tin nhắn mới đã có sẵn bản server.
                     if (fp != null && fp.startsWith("p2p://")) {
                         File local = localMediaFiles == null ? null : localMediaFiles.get(fp);
                         if (local == null || !local.isFile()) {
                             throw new Exception("Tệp P2P không còn trên máy để chuyển tiếp");
                         }
                         fp = FileTransfer.upload(conn.getHost(), conn.getFilePort(), local, null);
-                        tr = "SERVER";
-                        localMediaFiles.put(fp, local);
+                        if (localMediaFiles != null) localMediaFiles.put(fp, local);
                     }
                     return conn.request(new Packet(PacketType.MSG_SEND)
                             .put("convId", dest.id)
@@ -1159,13 +1167,20 @@ public class ChatPanel extends JPanel {
         messagesBox.setTransferHandler(handler);
     }
 
+    /** Chỉ MP4/H.264+AAC là được JavaFX Media hỗ trợ ổn định trên mọi nền tảng. */
+    private static boolean isInlineVideo(String lowerCaseName) {
+        return lowerCaseName.endsWith(".mp4");
+    }
+
     private void sendAutoTypedFile(File f) {
         String lower = f.getName().toLowerCase();
         if (lower.endsWith(".png") || lower.endsWith(".jpg") || lower.endsWith(".jpeg") || lower.endsWith(".gif")) {
             sendMediaFile(f, Message.KIND_IMAGE, 0);
-        } else if (lower.endsWith(".mp4") || lower.endsWith(".mov") || lower.endsWith(".mkv")
-                || lower.endsWith(".avi") || lower.endsWith(".webm")) {
+        } else if (isInlineVideo(lower)) {
             sendMediaFile(f, Message.KIND_VIDEO, 0);
+        } else if (lower.endsWith(".mov") || lower.endsWith(".mkv")
+                || lower.endsWith(".avi") || lower.endsWith(".webm")) {
+            sendMediaFile(f, Message.KIND_FILE, 0);
         } else if (lower.endsWith(".wav")) {
             int dur = 0;
             try { dur = AudioHelper.wavDurationSec(f); } catch (Exception ignored) {}
@@ -1243,7 +1258,7 @@ public class ChatPanel extends JPanel {
             String who = (conv.pinnedMsgSender == null || conv.pinnedMsgSender.isBlank()) ? "" : conv.pinnedMsgSender + ": ";
             String prev = conv.pinnedMsgPreview == null ? "" : conv.pinnedMsgPreview;
             if (prev.length() > 80) prev = prev.substring(0, 80) + "…";
-            pinBannerLabel.setText("📌 Tin ghim — " + who + prev);
+            pinBannerLabel.setText("📌 Tin ghim — " + Theme.escapeHtml(who) + Theme.escapeHtml(prev));
             pinBanner.setVisible(true);
         } else {
             pinBanner.setVisible(false);
@@ -1428,7 +1443,7 @@ public class ChatPanel extends JPanel {
         if (userId == me.id) return;
         if (typing) {
             String who = (userName == null || userName.isBlank()) ? "Ai đó" : userName;
-            typingLabel.setText(who + " đang soạn tin...");
+            typingLabel.setText(Theme.escapeHtml(who) + " đang soạn tin...");
             typingClearTimer.restart();
         } else {
             typingClearTimer.stop();

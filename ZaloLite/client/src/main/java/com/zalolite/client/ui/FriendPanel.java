@@ -447,12 +447,12 @@ public class FriendPanel extends JPanel {
     private JPanel userInfoPanel(User u) {
         JPanel p = new JPanel(new GridLayout(0, 1));
         p.setOpaque(false);
-        JLabel name = new JLabel(u.name == null ? "" : u.name);
+        JLabel name = new JLabel(u.name == null ? "" : Theme.escapeHtml(u.name));
         name.setFont(Theme.uiFont(Font.BOLD, 13f));
         name.setForeground(Theme.TEXT_DARK);
         p.add(name);
         if (u.phone != null) {
-            JLabel phone = new JLabel(u.phone);
+            JLabel phone = new JLabel(Theme.escapeHtml(u.phone));
             phone.setFont(Theme.uiFont(11f));
             phone.setForeground(Theme.TEXT_MUTED);
             p.add(phone);

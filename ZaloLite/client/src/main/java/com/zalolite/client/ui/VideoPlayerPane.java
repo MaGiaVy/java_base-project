@@ -30,8 +30,8 @@ public class VideoPlayerPane extends JPanel {
     private static final Color TEXT_LIGHT = new Color(0xF9FAFB);
     private static final Color TEXT_SUB = new Color(0xD1D5DB);
     private static final int INLINE_WIDTH = 300;
-    private static final int INLINE_HEIGHT = 215;
-    private static final int INLINE_VIDEO_HEIGHT = 168;
+    private static final int INLINE_HEIGHT = 225;
+    private static final int INLINE_VIDEO_HEIGHT = 178;
     private static final int SLIDER_MAX = 1000;
 
     private static final String CARD_PREVIEW = "preview";
@@ -132,7 +132,17 @@ public class VideoPlayerPane extends JPanel {
         fullBtn.setVisible(!dialogMode);
         fullBtn.addActionListener(e -> openFullDialog());
 
-        JButton downloadBtn = createControlButton("⬇", "Tải video về máy");
+        JButton downloadBtn = new JButton("💾 Lưu");
+        downloadBtn.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
+        downloadBtn.setForeground(TEXT_LIGHT);
+        downloadBtn.setToolTipText("Tải video về máy");
+        downloadBtn.setFocusPainted(false);
+        downloadBtn.setBorderPainted(false);
+        downloadBtn.setContentAreaFilled(false);
+        downloadBtn.setOpaque(false);
+        downloadBtn.setMargin(new Insets(1, 4, 1, 4));
+        downloadBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        downloadBtn.setVisible(onDownloadClick != null);
         downloadBtn.addActionListener(e -> {
             if (this.onDownloadClick != null) this.onDownloadClick.run();
         });
@@ -173,9 +183,11 @@ public class VideoPlayerPane extends JPanel {
         preview.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
 
         String meta = this.fileName + (fileSize > 0 ? " · " + formatFileSize(fileSize) : "");
-        JLabel title = new JLabel("🎬 " + meta);
+        String shown = meta.length() > 38 ? meta.substring(0, 37) + "…" : meta;
+        JLabel title = new JLabel("🎬 " + shown);
         title.setFont(Theme.emojiFont(11f));
         title.setForeground(TEXT_SUB);
+        title.setToolTipText(meta);
         title.setBorder(BorderFactory.createEmptyBorder(6, 8, 2, 8));
         preview.add(title, BorderLayout.NORTH);
 
@@ -188,9 +200,19 @@ public class VideoPlayerPane extends JPanel {
         centerPlay.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         centerPlay.addActionListener(e -> startPlayback());
 
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 4));
+        actions.setOpaque(false);
+        actions.add(centerPlay);
+        if (onDownloadClick != null) {
+            JButton previewSave = Theme.softButton("💾 Lưu video");
+            previewSave.setFont(Theme.emojiFont(Font.BOLD, 12f));
+            previewSave.addActionListener(e -> onDownloadClick.run());
+            actions.add(previewSave);
+        }
+
         JPanel centerWrap = new JPanel(new GridBagLayout());
         centerWrap.setOpaque(false);
-        centerWrap.add(centerPlay);
+        centerWrap.add(actions);
         preview.add(centerWrap, BorderLayout.CENTER);
 
         MouseAdapter clickPlay = new MouseAdapter() {
@@ -208,11 +230,12 @@ public class VideoPlayerPane extends JPanel {
         JPanel err = new JPanel();
         err.setBackground(VIEWPORT_BG);
         err.setLayout(new BoxLayout(err, BoxLayout.Y_AXIS));
-        err.setBorder(BorderFactory.createEmptyBorder(16, 12, 16, 12));
+        err.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
 
-        JLabel msg = new JLabel("<html><div style='text-align:center'>Định dạng video chưa hỗ trợ xem trực tiếp</div></html>",
+        JLabel msg = new JLabel("<html><div style='width:220px; text-align:center'>"
+                + "Không xem trực tiếp được video này.<br>Lưu hoặc mở bằng trình phát.</div></html>",
                 SwingConstants.CENTER);
-        msg.setFont(Theme.uiFont(Font.BOLD, 12f));
+        msg.setFont(Theme.uiFont(Font.BOLD, 11.5f));
         msg.setForeground(TEXT_LIGHT);
         msg.setAlignmentX(CENTER_ALIGNMENT);
 
@@ -224,10 +247,20 @@ public class VideoPlayerPane extends JPanel {
             if (onOpenExternal != null) onOpenExternal.run();
         });
 
+        JButton saveBtn = Theme.softButton("💾 Lưu video");
+        saveBtn.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
+        saveBtn.setAlignmentX(CENTER_ALIGNMENT);
+        saveBtn.setVisible(onDownloadClick != null);
+        saveBtn.addActionListener(e -> {
+            if (onDownloadClick != null) onDownloadClick.run();
+        });
+
         err.add(Box.createVerticalGlue());
         err.add(msg);
         err.add(Box.createVerticalStrut(10));
         err.add(openBtn);
+        err.add(Box.createVerticalStrut(6));
+        err.add(saveBtn);
         err.add(Box.createVerticalGlue());
         return err;
     }
@@ -257,16 +290,25 @@ public class VideoPlayerPane extends JPanel {
             resumeOrPause(true);
             return;
         }
-        initialized = true;
-        playPauseBtn.setText("⏸");
         if (fxPanel == null) {
-            // Khởi tạo JFXPanel trên Swing EDT sẽ kích hoạt JavaFX toolkit an toàn
-            fxPanel = new JFXPanel();
+            try {
+                // Khởi tạo JFXPanel trên Swing EDT sẽ kích hoạt JavaFX toolkit an toàn
+                fxPanel = new JFXPanel();
+            } catch (Throwable ex) {
+                // Linux thiếu native JavaFX (trước đây pom chỉ có classifier win):
+                // hiển thị card lỗi có nút Lưu video thay vì để initialized=true rồi treo im lặng.
+                System.err.println("[WARN] Không khởi tạo được JavaFX: " + ex);
+                initialized = false;
+                showErrorState();
+                return;
+            }
             fxPanel.setBackground(VIEWPORT_BG);
             fxPanel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
             fxHost.add(fxPanel, BorderLayout.CENTER);
             fxHost.revalidate();
         }
+        initialized = true;
+        playPauseBtn.setText("⏸");
         viewportCards.show(viewport, CARD_VIDEO);
 
         final JFXPanel targetPanel = fxPanel;
@@ -360,6 +402,11 @@ public class VideoPlayerPane extends JPanel {
             double curMs = (seekSlider.getValue() / (double) SLIDER_MAX) * totalMs;
             timeLabel.setText(formatTime(curMs) + " / " + formatTime(totalMs));
         });
+    }
+
+    /** Phát ngay (dùng khi bubble vừa tải xong video và muốn người dùng xem luôn). */
+    public void play() {
+        startPlayback();
     }
 
     private void togglePlayPause() {

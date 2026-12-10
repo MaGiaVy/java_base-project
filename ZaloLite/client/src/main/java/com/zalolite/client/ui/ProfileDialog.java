@@ -29,7 +29,7 @@ public class ProfileDialog extends JDialog {
         header.setAlignmentX(LEFT_ALIGNMENT);
 
         Theme.AvatarBadge avatar = new Theme.AvatarBadge(me.name, 52, Theme.avatarColor(me.id, false), true, true);
-        JLabel headerName = new JLabel(me.name != null ? me.name : "");
+        JLabel headerName = new JLabel(Theme.escapeHtml(me.name != null ? me.name : ""));
         headerName.setFont(Theme.uiFont(Font.BOLD, 16f));
         headerName.setForeground(Theme.TEXT_DARK);
         JLabel phoneLabel = new JLabel("SĐT: " + (me.phone != null ? me.phone : ""));
@@ -102,7 +102,7 @@ public class ProfileDialog extends JDialog {
                     User updated = res.get("user", User.class);
                     me.name = updated != null && updated.name != null ? updated.name : newName;
                     me.email = updated != null ? updated.email : (newEmail.isEmpty() ? null : newEmail);
-                    headerName.setText(me.name);
+                    headerName.setText(Theme.escapeHtml(me.name == null ? "" : me.name));
                     avatar.setNameAndColor(me.name, Theme.avatarColor(me.id, false), true, true);
                     if (onUpdated != null) onUpdated.accept(updated != null ? updated : me);
                     setStatus(infoStatus, "Đã cập nhật thông tin cá nhân.", false);

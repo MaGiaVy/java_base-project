@@ -48,7 +48,7 @@ flowchart LR
     CONN_A <-->|"TCP + TLS 1.2/1.3 (:9000)\nJSON từng dòng (Packet)"| ZS
     FT_A <-->|"TCP thuần (:9001)\nNhị phân 8KB chunk (max 100MB)"| FS
     LAN_A <-->|"UDP Multicast 239.1.1.90:9009\n(+ Broadcast & 127.0.0.1)"| DR
-    P2P_A <-->|"TCP P2P (cổng động)\nTimeout 1.5s -> Fallback :9001"| P2P_B
+    P2P_A <-->|"TCP P2P (cổng động)\nTimeout 3s, tăng tốc sau khi đã upload bản canonical :9001"| P2P_B
     VOICE_A <-->|"UDP PCM (cổng động)\n16kHz / 16-bit mono / 640B (20ms)"| VOICE_B
     ZS --> DAO
     DAO <-->|"JDBC (:5432)"| PG
@@ -63,8 +63,8 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | **Kênh Chat & Báo hiệu** | `TCP + TLS 1.2/1.3 (:9000)` | Auth, Hồ sơ, Bạn bè/Chặn, Hội thoại, Nhóm, Tin nhắn, Trạng thái (Online/Typing/Seen), Đăng ký P2P, Báo hiệu gọi thoại (`CALL_*`). Gói tin JSON 1 dòng (`\n`), tối đa `64KB/dòng`. | `ZaloServer` / `ClientHandler` ↔ `Connection` |
 | **Kênh Truyền Tệp** | `TCP thuần (:9001)` | Upload/Download Ảnh, File, Video, Tin nhắn thoại (`.wav`) theo luồng nhị phân `8KB` chunk (`DataInputStream`/`DataOutputStream`), giới hạn `100MB`, chống Path Traversal. | `FileServer` ↔ `FileTransfer` |
-| **Truyền Tệp P2P** | `TCP P2P (cổng động ServerSocket(0))` | Truyền file trực tiếp Client ↔ Client trong LAN (header `"P2P_FILE"`), timeout kết nối `1.5s` (`CONNECT_TIMEOUT_MS = 1500`), lỗi/offline tự động fallback sang `:9001`. | `P2pTransfer` ↔ `P2pTransfer` (tra IP:port qua `SessionRegistry`) |
-| **Tự động tìm Server LAN** | `UDP Multicast (239.1.1.90:9009)` | Client gửi probe `"ZALOLITE_DISCOVER"` (đồng thời tới Multicast, Broadcast `255.255.255.255` và `127.0.0.1`), Server trả `"ZALOLITE_SERVER:<tcpPort>:<filePort>"`. | `DiscoveryResponder` ↔ `LanDiscovery` |
+| **Truyền Tệp P2P** | `TCP P2P (cổng động ServerSocket(0))` | Tăng tốc truyền file trực tiếp Client ↔ Client trong LAN (header `"P2P_FILE2"` kèm `transferId` và `serverPath` canonical), timeout kết nối `3s`. File vẫn luôn được upload lên `:9001` trước, nên P2P lỗi/offline không làm mất tin nhắn hay file. Cache canonical không bao giờ bị ghi đè bởi transfer trùng `serverPath` (chống cache poisoning). | `P2pTransfer` ↔ `P2pTransfer` (tra IP:port qua `SessionRegistry`) |
+| **Tự động tìm Server LAN** | `UDP Multicast (239.1.1.90:9009)` | Client gửi probe `"ZALOLITE_DISCOVER"` (đồng thời tới Multicast, Broadcast `255.255.255.255`, broadcast từng interface và `127.0.0.1`), Server trả `"ZALOLITE_SERVER:<tcpPort>:<filePort>[:ip1,ip2,...]"`; client chỉ nhận IP nguồn là IPv4 unicast, loại `0.0.0.0`/multicast/broadcast, tối đa `8` candidate và TCP-probe trước khi điền vào ô đăng nhập. | `DiscoveryResponder` ↔ `LanDiscovery` |
 | **Gọi thoại 1-1 Realtime** | `UDP PCM (cổng động DatagramSocket(0))` | Truyền giọng nói trực tiếp hai chiều không qua server, định dạng PCM `16000Hz`, `16-bit`, `mono`, signed little-endian, mỗi frame `20ms = 640 bytes`. | `VoiceCallSession` ↔ `VoiceCallSession` |
 | **Gửi OTP Quên mật khẩu** | `ESMTP thuần Socket (:587 STARTTLS / :465 SSL)` | Tự nói chuyện giao thức SMTP 8 bước (`EHLO`, `STARTTLS`, `AUTH LOGIN`, `MAIL FROM`, `RCPT TO`, `DATA`, `QUIT`) không dùng JavaMail; tự chuyển chế độ in console `[OTP-CONSOLE]` khi chưa cấu hình mail. | `MailOtpService` ↔ SMTP Server |
 | **Xem trước đường link** | `HTTP/1.1 thuần Socket (:80 / :443 SSL)` | Tự gửi request `GET ... HTTP/1.1`, theo tối đa `2` redirect, đọc tối đa `64KB` đầu để tách thẻ `<title>`, timeout `2s`, chặn SSRF (loopback/site-local). | `LinkPreviewFetcher` ↔ Web Server |
@@ -82,10 +82,10 @@ flowchart LR
 | **Reply / Forward / React / Recall / Emoji / Tìm kiếm / Phân trang** | `TCP + TLS (:9000)` (JSON `Packet`) | **Application-layer Framing** (JSON line-delimited protocol), khóa `reqId` ghép cặp Request–Response bằng `CompletableFuture`. |
 | **Trạng thái Online / Đang gõ / Đã nhận / Đã xem** | `TCP + TLS (:9000)` (`PRESENCE`, `TYPING`, `MSG_SEEN`, `SEEN_UPDATE`, `MSG_DELIVERED`) | **Presence & Event Broadcast** (quản lý trạng thái phiên kết nối thời gian thực, đẩy sự kiện không đồng bộ). |
 | **Gửi Ảnh / File / Video / Tin nhắn thoại (`.wav`)** | `TCP thuần (:9001)` (`8KB` chunk) + metadata qua `:9000` | **FTP-style Dual-Channel Architecture**: tách riêng kênh điều khiển (`:9000`) và kênh truyền nhị phân (`:9001`) để không nghẽn chat. |
-| **Truyền file P2P trực tiếp** | `TCP P2P (ServerSocket(0))` + tra cứu qua `:9000` + fallback `:9001` | **Hybrid P2P (kiểu Napster / LAN Direct Transfer)**: Server giữ danh bạ `IP:port`, hai Client truyền thẳng dữ liệu nhị phân, có cơ chế Fallback. |
-| **Gọi thoại 1-1 realtime** | Báo hiệu `TCP + TLS (:9000)` + Âm thanh `UDP PCM (DatagramSocket(0))` | **VoIP Signaling + Media Separation (kiểu SIP + RTP rút gọn)**: dùng TCP tin cậy để đổ chuông/trao đổi `IP:udpPort`, dùng UDP tốc độ cao để truyền PCM audio. |
+| **Truyền file P2P trực tiếp** | `TCP P2P (ServerSocket(0))` + tra cứu qua `:9000` + bản canonical `:9001` | **Hybrid P2P (kiểu Napster / LAN Direct Transfer)**: Server giữ danh bạ `IP:port`; hai Client truyền thẳng để nhận file ngay, nhưng bản gốc vẫn nằm trên FileServer để xem lại/chuyển tiếp sau khi restart. |
+| **Gọi thoại 1-1 realtime** | Báo hiệu `TCP + TLS (:9000)` + Âm thanh `UDP PCM (DatagramSocket(0))` | **VoIP Signaling + Media Separation**: dùng TCP tin cậy để đổ chuông/trao đổi `IP:udpPort`, dùng UDP datagram tự định nghĩa (không dùng RTP chuẩn) để truyền PCM audio. |
 | **Quên mật khẩu bằng OTP** | `TCP + TLS (:9000)` + `ESMTP thuần Socket (:587 / :465)` | **SMTP Client từ Socket thô** (RFC 5321/3207): tự nâng cấp TCP thường lên `SSLSocket` bằng lệnh `STARTTLS`, mã hóa Base64 cho `AUTH LOGIN`. |
-| **Tự động tìm Server trong LAN** | `UDP Multicast (239.1.1.90:9009)` + Broadcast | **Service Discovery qua UDP Multicast/Broadcast** (`MulticastSocket.joinGroup`, gửi probe nhận phản hồi unicast kèm cổng). |
+| **Tự động tìm Server trong LAN** | `UDP Multicast (239.1.1.90:9009)` + Broadcast | **Service Discovery qua UDP Multicast/Broadcast** (`MulticastSocket.joinGroup`, gửi probe nhận phản hồi unicast kèm cổng); lọc IPv4 unicast và giới hạn `8` candidate để chống reply giả/amplification. |
 | **Xem trước đường link (Link Preview)** | `HTTP/1.1 thuần Socket (:80 / :443 SSL)` | **HTTP Client viết từ Socket thô**: tự dựng header `GET /path HTTP/1.1`, đọc status line, xử lý redirect `301/302/307/308`, parse HTML `<title>`. |
 
 ---
@@ -104,9 +104,9 @@ flowchart LR
 | **Tạo nhóm / Quản lý thành viên / Đổi tên / Rời nhóm** | `GroupCreateDialog.java` → `doCreate()`;<br>`GroupManageDialog.java` → `loadMembers()`, `doRename()`, `doAddMember()`, `doRemoveMember()`, `doLeave()` | `ClientHandler.java` → `groupCreate()`, `groupMembers()`, `groupAddMember()`, `groupRemoveMember()`, `groupLeave()`, `groupRename()`, `broadcastGroupChange()` + `ConversationDao` | `MainFrame.java` → `handleConvUpdate()`, `handleMsgNew()`;<br>`ChatPanel.java` → `updateConversation()` |
 | **Gửi tin nhắn chữ / Reply / Forward** | `ChatPanel.java` → `sendMessage()`, `forwardMessage()` (`MSG_SEND`) | `ClientHandler.java` → `msgSend()` + `MessageDao.save()` + đẩy `MSG_NEW` | Người gửi: `ChatPanel.java` → `appendMessageToView()`;<br>Người nhận: `MainFrame.java` → `handleMsgNew()` → `ChatPanel.onNewMessage()` |
 | **Tải lịch sử / Phân trang / Tìm tin nhắn** | `ChatPanel.java` → `loadInitialHistory()`, `loadOlderHistory()` (`MSG_HISTORY`), `runSearch()` (`MSG_SEARCH`) | `ClientHandler.java` → `msgHistory()`, `msgSearch()` + `MessageDao.history()`, `search()` | `ChatPanel.java` → `rebuildMessageList()`, `scrollToMessage()` |
-| **Thu hồi / Thả cảm xúc (Reaction)** | `ChatPanel.java` → `sendRecall()` (`MSG_RECALL`), `sendReact()` (`MSG_REACT`) | `ClientHandler.java` → `msgRecall()`, `msgReact()` + `MessageDao` + đẩy `MSG_RECALLED` / `MSG_REACTED` | `MainFrame.java` → `onPush()` → `ChatPanel.onMessageRecalled()`, `onMessageReacted()` → `MessageBubble` |
+| **Thu hồi / Thả cảm xúc (Reaction)** | `ChatPanel.java` → `sendRecall()` (`MSG_RECALL`), `sendReact()` (`MSG_REACT`) | `ClientHandler.java` → `msgRecall()` (thu hồi + xóa tệp đính kèm khỏi FileServer), `msgReact()` + `MessageDao` + đẩy `MSG_RECALLED` / `MSG_REACTED` | `MainFrame.java` → `onPush()` → `ChatPanel.onMessageRecalled()`, `onMessageReacted()` → `MessageBubble` |
 | **Online / Đang gõ / Đã xem** | `ChatPanel.java` → `sendTypingState()` (`TYPING`), `sendSeen()` (`MSG_SEEN`) | `ClientHandler.java` → `notifyPresence()` (`PRESENCE`), `typing()` (`TYPING`), `msgSeen()` (`SEEN_UPDATE`) | `MainFrame.java` → `handlePresence()`, `onPush()` → `ChatPanel.onTyping()`, `onSeenUpdate()`, `onDelivered()` |
-| **Gửi Ảnh / File / Video / Thoại (P2P → Server)** | `MainFrame.java` → `startP2pListener()` (`P2P_REGISTER`);<br>`ChatPanel.java` → `sendMediaFile()` (`P2P_LOOKUP` → `P2pTransfer.sendDirect()` hoặc `FileTransfer.upload()` → `MSG_SEND`) | `ClientHandler.java` → `p2pRegister()`, `p2pLookup()`, `msgSend()`;<br>`FileServer.java` → `handleUpload()`, `handleDownload()` | P2P: `P2pTransfer.handleIncoming()` → `MainFrame.onP2pFileReceived()`;<br>Server: `ChatPanel.resolveMediaFile()` → `FileTransfer.download()` |
+| **Gửi Ảnh / File / Video / Thoại (Canonical Server + P2P tăng tốc)** | `MainFrame.java` → `startP2pListener()` (`P2P_REGISTER`);<br>`ChatPanel.java` → `sendMediaFile()` (`FileTransfer.upload()` trước → `P2P_LOOKUP` + `P2pTransfer.sendDirect()` nếu online → `MSG_SEND`) | `ClientHandler.java` → `p2pRegister()`, `p2pLookup()`, `msgSend()`;<br>`FileServer.java` → `handleUpload()`, `handleDownload()` | P2P: `P2pTransfer.handleIncoming()` → `MainFrame.onP2pFileReceived()` (map theo `serverPath`);<br>Server: `ChatPanel.resolveMediaFile()` → `MediaCache` → `FileTransfer.download()` |
 | **Gọi thoại 1-1 realtime (TLS + UDP)** | `MainFrame.java` → `startOutgoingCall()` (`CALL_OFFER`), `handleCallOffer()` (`CALL_ANSWER`/`CALL_REJECT`), `endActiveCall()` (`CALL_END`);<br>`VoiceCallSession.java` → `runCaptureLoop()` | `ClientHandler.java` → `callOffer()`, `callAnswer()`, `callReject()`, `callEnd()` (tự lấy IP từ socket) | `MainFrame.java` → `handleCallOffer()`, `handleCallAnswer()`, `onPush()` (`CALL_REJECT`/`CALL_END`);<br>`VoiceCallSession.java` → `runReceiveLoop()` |
 | **Link Preview (HTTP/1.1 thuần)** | `MessageBubble.java` → `attachLinkPreviewAsync()`;<br>`LinkPreviewFetcher.java` → `extractFirstUrl()`, `fetch()`, `openSocket()` | *(Client kết nối thẳng Web Server `:80/:443`, không qua ZaloServer)* | `LinkPreviewFetcher.java` → `extractTitle()` trả `Preview` → `MessageBubble` vẽ thẻ link |
 
@@ -138,7 +138,8 @@ sequenceDiagram
     Note over A,B: 3. Gửi tin nhắn & Đã nhận / Đã xem
     A->>S: MSG_SEND {convId, kind:"TEXT", content}
     S->>DB: messages.save(m) & convs.updateLastRead(convId, A.id, m.id)
-    S->>S: Kiểm tra anyOtherOnline -> STATE_DELIVERED (nếu B online) hoặc STATE_SENT
+    S->>DB: Nếu B online -> messages.markDelivered(m.id), lưu delivered=true
+    S->>S: deliveryState = DELIVERED (đã lưu DB) hoặc SENT
     S-->>A: RESPONSE {ok:true, message:m}
     S-->>B: push MSG_NEW {message:m}
     B->>B: ChatPanel.onNewMessage(m) -> hiển thị tin nhắn
@@ -146,6 +147,8 @@ sequenceDiagram
     S->>DB: convs.updateLastRead(convId, B.id, m.id)
     S-->>A: push SEEN_UPDATE {convId, userId:B.id, lastReadMsgId:m.id}
     A->>A: ChatPanel.onSeenUpdate() -> cập nhật "✓✓ Đã xem"
+    Note over A,S: Nếu B offline lúc gửi, khi B login lại S đánh dấu delivered + push MSG_DELIVERED cho A
+
 ```
 
 - **Điểm cần nhớ khi vấn đáp:**
@@ -185,7 +188,7 @@ sequenceDiagram
 
 ---
 
-### Kịch bản 3: Gửi Ảnh / File / Video / Thoại (Ưu tiên P2P trực tiếp → Fallback `FileServer :9001`)
+### Kịch bản 3: Gửi Ảnh / File / Video / Thoại (Luôn có bản Server, P2P chỉ để tăng tốc)
 
 ```mermaid
 sequenceDiagram
@@ -196,30 +199,28 @@ sequenceDiagram
 
     Note over A,B: Ngay khi đăng nhập, mỗi Client mở P2pTransfer.start() (ServerSocket(0)) và gửi P2P_REGISTER {port} lên Server.
 
-    alt Chat 1-1 (không phải Nhóm / Cloud)
-        A->>S: P2P_LOOKUP {userId: B.id}
+    A->>FS: 1. FileTransfer.upload(host, 9001, file) [UPLOAD -> OK -> 8KB chunks -> DONE + fileId]
+    FS-->>A: Trả storedName canonical (UUID_tenfile) — đây là filePath sẽ lưu vào DB
+
+    alt Chat 1-1 (không phải Nhóm / Cloud) và B đang online
+        A->>S: 2. P2P_LOOKUP {userId: B.id}
         S-->>A: RESPONSE {online:true, ip:B_ip, port:B_port}
-        A->>B: P2pTransfer.sendDirect(ip, port) [Timeout kết nối 1.5s]
-        Note over A,B: Gửi header "P2P_FILE" + metadata -> B trả "OK" -> stream 8KB -> B lưu cache & trả "DONE"
-        alt P2P thành công
-            A->>S: MSG_SEND {kind, filePath:"p2p://convId/cleanName", transport:"P2P", ...}
-            S-->>B: push MSG_NEW {message} (B lấy file đã lưu sẵn trong localMediaFiles)
-        else P2P thất bại (B offline / Firewall chặn / Timeout 1.5s)
-            A->>FS: FileTransfer.upload(host, 9001, file) [UPLOAD -> OK -> 8KB chunks -> DONE + fileId]
-            FS-->>A: Trả storedName (UUID_tenfile)
-            A->>S: MSG_SEND {kind, filePath:storedName, transport:"SERVER", ...}
-            S-->>B: push MSG_NEW {message}
-            B->>FS: ChatPanel.resolveMediaFile() -> FileTransfer.download(host, 9001, fileId)
-        end
-    else Chat Nhóm hoặc Cloud của tôi
-        A->>FS: FileTransfer.upload(host, 9001, file) trực tiếp
-        A->>S: MSG_SEND {filePath:storedName, transport:"SERVER"}
+        A->>B: P2pTransfer.sendDirect(ip, port, transferId, serverPath) [Timeout kết nối 3s]
+        Note over A,B: Header "P2P_FILE2" + metadata -> B trả "OK" -> stream 8KB -> B lưu vào MediaCache theo serverPath & trả "DONE"
     end
+
+    A->>S: 3. MSG_SEND {kind, filePath:storedName, transport:"P2P" hoặc "SERVER", ...}
+    S-->>B: push MSG_NEW {message}
+    Note over B: Bubble video chỉ tải khi người dùng bấm "▶ Phát" / "💾 Lưu video".<br>Nếu P2P đã kịp ghi MediaCache thì phát ngay; nếu chưa thì tải từ :9001.
 ```
 
 - **Chi tiết kỹ thuật cần nắm:**
-  - Nếu chuyển tiếp (`forwardMessage`) một tin nhắn gốc được gửi qua `p2p://`, Client tự động upload bản file cục bộ lên `FileServer :9001` trước khi gửi `MSG_SEND` sang hội thoại đích để người nhận mới tải được.
+  - `filePath` lưu trong DB luôn là `fileId` canonical do FileServer cấp, không còn `p2p://...`. Nhờ đó đóng app, đổi máy hoặc chuyển tiếp vẫn tải lại được.
+  - P2P ghi file vào `~/.zalolite/media` với tên băm SHA-256 của `fileId`, nên hai video cùng tên không ghi đè nhau và mở lại ứng dụng vẫn phát được.
+  - Video chỉ phát nội bộ khi là `.mp4` (H.264/AAC) — định dạng JavaFX Media hỗ trợ ổn định. `.mov/.mkv/.avi/.webm` được gửi dạng tệp kèm nút mở bằng trình phát hệ thống và nút lưu.
+  - Với máy không có JavaFX native (Linux thiếu classifier trước đây), trình phát hiện card lỗi kèm nút "💾 Lưu video" thay vì treo im lặng.
   - Tin nhắn thoại (`AudioHelper`) ghi âm PCM `16kHz / 16-bit / mono` tối đa `60s`, đóng gói thành file `.wav` tạm rồi gửi theo đúng luồng media ở trên.
+  - Nếu chuyển tiếp (`forwardMessage`) một tin nhắn cũ dùng `p2p://`, Client tự động upload bản cục bộ lên `FileServer :9001` trước khi gửi sang hội thoại đích.
 
 ---
 
@@ -343,7 +344,7 @@ sequenceDiagram
 > - **Không treo UI**: Mọi thao tác mạng từ nút bấm đều chạy qua `Theme.runAsync(...)` (background thread), chỉ cập nhật giao diện trong callback EDT.
 
 ### Câu 6: Nếu Firewall hoặc NAT chặn kết nối P2P trực tiếp giữa 2 máy thì sao?
-> **Trả lời:** Hệ thống tự động chuyển dự phòng (**Graceful Fallback**) mà người dùng không cần thao tác lại. Trong `ChatPanel.sendMediaFile()`, Client A gọi `P2pTransfer.sendDirect()` với `CONNECT_TIMEOUT_MS = 1500ms`. Nếu đối phương offline, sai mạng, hoặc Windows Firewall chặn cổng động, ngoại lệ được bắt lại và hàm tự động chuyển sang gọi `FileTransfer.upload()` lên `FileServer :9001`, gắn nhãn `[Server]` thay vì `[P2P ⚡]`.
+> **Trả lời:** Không còn phụ thuộc vào P2P nữa. Trong `ChatPanel.sendMediaFile()`, Client A **luôn** upload bản gốc lên `FileServer :9001` trước để lấy `fileId` canonical, rồi mới thử `P2pTransfer.sendDirect()` với `CONNECT_TIMEOUT_MS = 3000ms`. Nếu đối phương offline, khác mạng hoặc Windows Firewall chặn cổng động, ngoại lệ P2P chỉ bị ghi log và tin nhắn vẫn được gửi với `filePath` của server; người nhận bấm "Phát"/"Lưu video" sẽ tự tải từ `:9001`. Nhờ vậy P2P là đường tăng tốc, không phải điều kiện sống còn. Riêng khi host phát hotspot Windows (mạng thường bị xếp profile **Public**), chạy `MO_FIREWALL_ZALOLITE.bat` một lần bằng quyền Administrator để mở inbound TCP `9000/9001` và UDP `9009` cho cả Private + Public; nếu không, bạn bè có thể chỉ vào được 1 người hoặc không kết nối được.
 
 ### Câu 7: Nếu lúc bảo vệ không có Internet hoặc không cấu hình Gmail App Password thì chức năng Quên mật khẩu OTP có chạy được không?
 > **Trả lời:** Vẫn demo trọn vẹn được. `MailOtpService` tự kiểm tra `isConsoleMode()` (khi `mail.user` hoặc `mail.appPassword` trong `server.properties` để trống). Lúc đó thay vì mở socket SMTP ra ngoài, Server vẫn sinh mã OTP 6 số, lưu PostgreSQL với hạn 5 phút và in `[OTP-CONSOLE] email=... code=xxxxxx` ra console Server, đồng thời trả cờ `consoleMode: true` để giao diện báo người dùng lấy mã từ console Server. Khi điền đầy đủ Gmail + App Password thì tự chạy ESMTP `:587 STARTTLS` gửi mail thật.

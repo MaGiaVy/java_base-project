@@ -1,5 +1,9 @@
 package com.zalolite.client.ui;
 
+import org.apache.batik.transcoder.TranscoderInput;
+import org.apache.batik.transcoder.TranscoderOutput;
+import org.apache.batik.transcoder.image.ImageTranscoder;
+
 import javax.imageio.ImageIO;
 import javax.swing.*;
 import javax.swing.text.BadLocationException;
@@ -14,11 +18,17 @@ import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Offline full-color Twemoji PNG asset loader and rich-text renderer for Swing.
+ * Bộ nạp emoji Twemoji offline cho Swing.
+ *
+ * <p>Ảnh nguồn là SVG (vector) nên được raster hoá một lần ở 96×96 rồi mới vẽ xuống
+ * kích thước hiển thị. Cách này tránh lỗi cũ: render 18 px rồi để Windows 125%/150% phóng
+ * ảnh bằng nội suy kém, khiến emoji bị răng cưa. PNG 72×72 vẫn được giữ làm phương án dự
+ * phòng nếu Batik không đọc được SVG trên một máy lạ.</p>
  */
 public final class EmojiAssets {
     private EmojiAssets() {
@@ -37,10 +47,16 @@ public final class EmojiAssets {
             "👍", "❤️", "😂", "😮", "😢", "😡"
     };
 
+    /**
+     * Ảnh nguồn raster 96×96: đủ nét cho icon logic tới 32 px ở scale 300% (96/32 = 3×),
+     * đồng thời chỉ cần raster hoá một lần cho mọi kích thước hiển thị.
+     */
+    private static final int SOURCE_PX = 96;
     private static final String[] EXTRA_EMOJIS = {"😆"};
     private static final Set<Integer> KNOWN_CODEPOINTS = new HashSet<>();
     private static final Map<String, BufferedImage> RAW_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, ImageIcon> ICON_CACHE = new ConcurrentHashMap<>();
+    private static final AtomicBoolean WARMING = new AtomicBoolean(false);
     // shortcut: only highlights single-word @mentions without spaces; upgrade with member-name matching if multi-word mentions need full highlight
     private static final Pattern MENTION_PATTERN = Pattern.compile("@[\\p{L}\\p{N}_]+");
 
@@ -85,32 +101,96 @@ public final class EmojiAssets {
         ImageIcon cached = ICON_CACHE.get(cacheKey);
         if (cached != null) return cached;
 
-        BufferedImage raw = loadRaw(key);
-        if (raw == null) return null;
+        BufferedImage hiRes = loadSvg(key);
+        if (hiRes == null) {
+            // Fallback cho máy không có Batik/không parse được SVG: dùng PNG 72×72 sẵn có.
+            hiRes = loadPng(key);
+        }
+        if (hiRes == null) return null;
 
-        BufferedImage scaled = new BufferedImage(sizePx, sizePx, BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g2 = scaled.createGraphics();
-        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
-        g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
-        g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-        g2.drawImage(raw, 0, 0, sizePx, sizePx, null);
-        g2.dispose();
-
-        ImageIcon icon = new ImageIcon(scaled);
+        ImageIcon icon = new HiDpiEmojiIcon(hiRes, sizePx);
         ICON_CACHE.putIfAbsent(cacheKey, icon);
         return ICON_CACHE.get(cacheKey);
     }
 
-    private static BufferedImage loadRaw(String key) {
-        BufferedImage cached = RAW_CACHE.get(key);
+    /**
+     * Raster hoá SVG một lần ở {@link #SOURCE_PX} bằng Batik rồi trả {@link BufferedImage}.
+     * Dùng {@link BufferedImageTranscoder} thay vì PNGTranscoder để bỏ bước encode/decode PNG
+     * (nhanh hơn nhiều và không cần thêm batik-codec).
+     */
+    private static BufferedImage loadSvg(String key) {
+        String cacheKey = key + "@svg";
+        BufferedImage cached = RAW_CACHE.get(cacheKey);
+        if (cached != null) return cached;
+
+        try (InputStream in = EmojiAssets.class.getResourceAsStream("/emoji/" + key + ".svg")) {
+            if (in == null) return null;
+            BufferedImageTranscoder transcoder = new BufferedImageTranscoder();
+            transcoder.addTranscodingHint(ImageTranscoder.KEY_WIDTH, (float) SOURCE_PX);
+            transcoder.addTranscodingHint(ImageTranscoder.KEY_HEIGHT, (float) SOURCE_PX);
+            transcoder.transcode(new TranscoderInput(in), (TranscoderOutput) null);
+            BufferedImage img = transcoder.image;
+            if (img == null) return null;
+            RAW_CACHE.putIfAbsent(cacheKey, img);
+            return RAW_CACHE.get(cacheKey);
+        } catch (Exception e) {
+            System.err.println("[WARN] Không raster hoá được SVG " + key + ", dùng PNG dự phòng: " + e.getMessage());
+            return null;
+        }
+    }
+
+    /**
+     * Chủ động raster emoji ở nền để lần đầu mở picker không bị khựng vì Batik parse 36 file SVG.
+     * Gọi một lần sau khi cửa sổ chính hiện ra.
+     */
+    public static void warmUpAsync() {
+        // Idempotent: ZaloApp gọi trước login, MainFrame gọi lại sau login không tạo thêm thread.
+        if (!WARMING.compareAndSet(false, true)) return;
+        Thread t = new Thread(() -> {
+            try {
+                for (String em : PICKER_EMOJIS) {
+                    icon(em, 24);
+                    icon(em, 18);
+                }
+                for (String em : REACTION_EMOJIS) {
+                    icon(em, 22);
+                    icon(em, 14);
+                }
+            } finally {
+                WARMING.set(false);
+            }
+        }, "emoji-warmup");
+        t.setDaemon(true);
+        t.setPriority(Thread.MIN_PRIORITY);
+        t.start();
+    }
+
+    /** Transcoder Batik trả thẳng {@link BufferedImage}, không ghi ra đĩa/PNG. */
+    private static final class BufferedImageTranscoder extends ImageTranscoder {
+        private BufferedImage image;
+
+        @Override
+        public BufferedImage createImage(int width, int height) {
+            return new BufferedImage(width, height, BufferedImage.TYPE_INT_ARGB);
+        }
+
+        @Override
+        public void writeImage(BufferedImage img, TranscoderOutput output) {
+            this.image = img;
+        }
+    }
+
+    private static BufferedImage loadPng(String key) {
+        String cacheKey = key + "@png72";
+        BufferedImage cached = RAW_CACHE.get(cacheKey);
         if (cached != null) return cached;
 
         try (InputStream in = EmojiAssets.class.getResourceAsStream("/emoji/" + key + ".png")) {
             if (in == null) return null;
             BufferedImage img = ImageIO.read(in);
             if (img == null) return null;
-            RAW_CACHE.putIfAbsent(key, img);
-            return RAW_CACHE.get(key);
+            RAW_CACHE.putIfAbsent(cacheKey, img);
+            return RAW_CACHE.get(cacheKey);
         } catch (IOException e) {
             return null;
         }
@@ -151,7 +231,7 @@ public final class EmojiAssets {
                 StyleConstants.setForeground(mentionAttr, mentionColor);
             }
 
-            int iconPx = Math.max(1, Math.round(fontSize * 1.35f));
+            int iconPx = Math.max(14, Math.round(fontSize * 1.35f));
             Matcher mentionMatcher = mentionAttr != null ? MENTION_PATTERN.matcher(text) : null;
             StringBuilder plain = new StringBuilder();
             int iconSeq = 0;
@@ -204,5 +284,42 @@ public final class EmojiAssets {
 
     private static boolean isWordChar(int cp) {
         return Character.isLetterOrDigit(cp) || cp == '_';
+    }
+
+    /**
+     * Icon giữ ảnh nguồn 96×96 nhưng báo kích thước logic cho Swing.
+     * Khi Swing vẽ ở device scale 125/150/200/300%, Java2D sẽ downsample ảnh nguồn xuống đúng
+     * độ phân giải thiết bị, thay vì phóng ảnh 18 px lên.
+     */
+    private static final class HiDpiEmojiIcon extends ImageIcon {
+        private final int logicalSize;
+
+        HiDpiEmojiIcon(Image image, int logicalSize) {
+            super(image);
+            this.logicalSize = logicalSize;
+        }
+
+        @Override
+        public int getIconWidth() {
+            return logicalSize;
+        }
+
+        @Override
+        public int getIconHeight() {
+            return logicalSize;
+        }
+
+        @Override
+        public void paintIcon(Component c, Graphics g, int x, int y) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            try {
+                g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BICUBIC);
+                g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY);
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+                g2.drawImage(getImage(), x, y, logicalSize, logicalSize, null);
+            } finally {
+                g2.dispose();
+            }
+        }
     }
 }

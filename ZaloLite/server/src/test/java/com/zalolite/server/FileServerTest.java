@@ -12,6 +12,7 @@ import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
 import java.net.Socket;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Random;
 import java.util.concurrent.atomic.AtomicLong;
@@ -102,6 +103,11 @@ class FileServerTest {
 
         assertEquals(payload.length, downloadProgress.get());
         assertArrayEquals(payload, received.toByteArray());
+
+        // Thu hồi tin nhắn phải xóa được tệp; đường dẫn nguy hiểm không được chạm ra ngoài storage.
+        assertTrue(server.deleteStored(fileId));
+        assertFalse(Files.exists(storageDir.resolve(fileId)));
+        assertFalse(server.deleteStored("../server.properties"));
     }
 
     @Test

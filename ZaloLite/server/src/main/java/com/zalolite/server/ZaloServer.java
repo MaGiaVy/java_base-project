@@ -11,8 +11,15 @@ import javax.net.ssl.SSLContext;
 import javax.net.ssl.SSLServerSocket;
 import java.io.FileInputStream;
 import java.io.InputStream;
+import java.net.Inet4Address;
+import java.net.InetAddress;
+import java.net.NetworkInterface;
 import java.net.Socket;
 import java.security.KeyStore;
+import java.security.cert.X509Certificate;
+import java.util.ArrayList;
+import java.util.Enumeration;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -34,17 +41,24 @@ public class ZaloServer {
     private final MessageDao messages;
     private final OtpDao otps;
     private final MailOtpService mailOtp;
+    /** FileServer dùng để xóa tệp đính kèm khi tin nhắn bị thu hồi; null trong unit test. */
+    private final FileServer fileServer;
     /** Thread pool tự co giãn để phục vụ đồng thời nhiều kết nối ClientHandler. */
     private final ExecutorService pool = Executors.newCachedThreadPool();
     private volatile SSLServerSocket serverSocket;
 
     /** Khởi tạo ZaloServer ở chế độ chỉ in OTP ra console (thường dùng cho test). */
     public ZaloServer(int port, SSLContext ssl, Db db) {
-        this(port, ssl, db, MailOtpService.consoleOnly());
+        this(port, ssl, db, MailOtpService.consoleOnly(), null);
     }
 
     /** Khởi tạo ZaloServer cùng toàn bộ tầng DAO truy cập PostgreSQL và dịch vụ gửi mail OTP. */
     public ZaloServer(int port, SSLContext ssl, Db db, MailOtpService mailOtp) {
+        this(port, ssl, db, mailOtp, null);
+    }
+
+    /** Khởi tạo đầy đủ, kèm FileServer để thu hồi tệp đính kèm khi tin nhắn bị xóa. */
+    public ZaloServer(int port, SSLContext ssl, Db db, MailOtpService mailOtp, FileServer fileServer) {
         this.port = port;
         this.ssl = ssl;
         this.users = new UserDao(db);
@@ -53,6 +67,7 @@ public class ZaloServer {
         this.messages = new MessageDao(db);
         this.otps = new OtpDao(db);
         this.mailOtp = mailOtp != null ? mailOtp : MailOtpService.consoleOnly();
+        this.fileServer = fileServer;
     }
 
     /**
@@ -82,7 +97,7 @@ public class ZaloServer {
         // [CỔNG/GIAO THỨC] Bind SSLServerSocket trên cổng TCP (mặc định 9000), chỉ bật TLSv1.3 và TLSv1.2
         serverSocket = (SSLServerSocket) ssl.getServerSocketFactory().createServerSocket(port);
         serverSocket.setEnabledProtocols(new String[]{"TLSv1.3", "TLSv1.2"});
-        System.out.println("[INFO] ZaloLite server đang chạy ở cổng " + port + " (TLS)");
+        System.out.println("[INFO] ZaloLite server đang chạy ở cổng " + serverSocket.getLocalPort() + " (TLS)");
         while (!serverSocket.isClosed()) {
             Socket s;
             try {
@@ -93,7 +108,7 @@ public class ZaloServer {
                 continue;
             }
             // [XỬ LÝ] Đẩy socket vừa kết nối vào ThreadPool để ClientHandler phục vụ song song
-            pool.submit(new ClientHandler(s, sessions, users, friends, convs, messages, otps, mailOtp));
+            pool.submit(new ClientHandler(s, sessions, users, friends, convs, messages, otps, mailOtp, fileServer));
         }
     }
 
@@ -118,11 +133,29 @@ public class ZaloServer {
         Db db = Db.fromConfig(cfg);
         db.init();
         // [CỔNG/GIAO THỨC] Nạp chứng chỉ TLS và đọc các cổng mạng từ server.properties
-        SSLContext ssl = loadSsl(cfg.get("keystore.path", "server/certs/server.p12"),
-                cfg.get("keystore.password", "zalolite-lab"));
+        String keystorePath = cfg.get("keystore.path", "server/certs/server.p12");
+        String keystorePass = cfg.get("keystore.password", "zalolite-lab");
+        SSLContext ssl = loadSsl(keystorePath, keystorePass);
         int tcpPort = cfg.getInt("port", 9000);
         int filePort = cfg.getInt("file.port", 9001);
         int discoveryPort = cfg.getInt("discovery.port", DiscoveryResponder.DEFAULT_DISCOVERY_PORT);
+
+        // In rõ IP/cổng để người demo biết đưa bạn bè địa chỉ nào (Wi-Fi, hotspot 192.168.137.1, VPN...).
+        System.out.println("[INFO] Cấu hình: TCP/TLS " + tcpPort + " | File TCP " + filePort + " | Discovery UDP " + discoveryPort);
+        List<String> lanIps = localIPv4Addresses();
+        for (String ip : lanIps) {
+            System.out.println("[INFO] LAN có thể dùng: " + ip + ":" + tcpPort + " (file " + ip + ":" + filePort + ")");
+        }
+        if (lanIps.isEmpty()) {
+            System.out.println("[WARN] Không thấy IPv4 LAN nào đang bật. Bật Wi-Fi/hotspot rồi chạy lại server.");
+        } else {
+            if (lanIps.stream().anyMatch(ip -> ip.startsWith("192.168.137."))) {
+                System.out.println("[INFO] Windows Hotspot: bạn bè nhập 192.168.137.1:" + tcpPort + " hoặc bấm LAN để tự dò.");
+            }
+            System.out.println("[INFO] Nếu máy khác không vào được: chạy MO_FIREWALL_ZALOLITE.bat bằng quyền Administrator (mở inbound TCP "
+                    + tcpPort + "/" + filePort + ", UDP " + discoveryPort + " cho cả Private và Public — hotspot Windows thường là Public).");
+        }
+        printCertificateInfo(keystorePath, keystorePass);
 
         // [CỔNG/GIAO THỨC] Khởi chạy máy chủ truyền tệp nhị phân TCP (mặc định 9001) ở luồng nền
         FileServer fileServer = new FileServer(filePort);
@@ -131,12 +164,54 @@ public class ZaloServer {
         DiscoveryResponder discovery = new DiscoveryResponder(discoveryPort, tcpPort, filePort);
         discovery.startAsync();
         // [CỔNG/GIAO THỨC] Khởi tạo máy chủ chat chính TCP/TLS (mặc định 9000) và đăng ký ShutdownHook dọn tài nguyên
-        ZaloServer server = new ZaloServer(tcpPort, ssl, db, new MailOtpService(cfg));
+        ZaloServer server = new ZaloServer(tcpPort, ssl, db, new MailOtpService(cfg), fileServer);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             try { server.stop(); } catch (Exception ignored) {}
             fileServer.stop();
             discovery.stop();
         }));
         server.start();
+    }
+
+    /** Liệt kê IPv4 của máy để log ra màn hình server. */
+    private static List<String> localIPv4Addresses() {
+        List<String> ips = new ArrayList<>();
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface nif = ifaces.nextElement();
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                Enumeration<InetAddress> addresses = nif.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress a = addresses.nextElement();
+                    if (a instanceof Inet4Address && !a.isLoopbackAddress()) {
+                        ips.add(a.getHostAddress());
+                    }
+                }
+            }
+        } catch (Exception ignored) {
+            // Không chặn server khởi động nếu không liệt kê được interface.
+        }
+        return ips;
+    }
+
+    /** In subject/validity/SAN của cert để chẩn đoán lỗi TLS do lệch giờ hoặc sai truststore. */
+    private static void printCertificateInfo(String keystorePath, String password) {
+        try {
+            KeyStore ks = KeyStore.getInstance("PKCS12");
+            try (InputStream in = new FileInputStream(keystorePath)) {
+                ks.load(in, password.toCharArray());
+            }
+            Enumeration<String> aliases = ks.aliases();
+            while (aliases.hasMoreElements()) {
+                String alias = aliases.nextElement();
+                if (!(ks.getCertificate(alias) instanceof X509Certificate cert)) continue;
+                System.out.println("[INFO] TLS cert: " + cert.getSubjectX500Principal());
+                System.out.println("[INFO] Hiệu lực: " + cert.getNotBefore() + " → " + cert.getNotAfter());
+                System.out.println("[INFO] SAN: " + cert.getSubjectAlternativeNames());
+            }
+        } catch (Exception e) {
+            System.out.println("[WARN] Không đọc được thông tin cert: " + e.getMessage());
+        }
     }
 }

@@ -62,9 +62,11 @@ public class MessageDao {
             }
             if (m.replyTo != null && m.replyTo > 0) {
                 String rSql = "SELECT ru.name, r.kind, r.content, r.file_name, r.recalled "
-                        + "FROM messages r LEFT JOIN users ru ON ru.id = r.sender_id WHERE r.id = ?";
+                        + "FROM messages r LEFT JOIN users ru ON ru.id = r.sender_id "
+                        + "WHERE r.id = ? AND r.conv_id = ?";
                 try (PreparedStatement ps = c.prepareStatement(rSql)) {
                     ps.setLong(1, m.replyTo);
+                    ps.setLong(2, m.convId);
                     try (ResultSet rs = ps.executeQuery()) {
                         if (rs.next()) {
                             m.replySender = rs.getString(1);
@@ -77,13 +79,77 @@ public class MessageDao {
         return m;
     }
 
+    /** [CSDL] Đánh dấu tin đã được chuyển tới ít nhất một người nhận đang online (bền vững qua lần mở lại app). */
+    public void markDelivered(long msgId) throws SQLException {
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement(
+                     "UPDATE messages SET delivered = true WHERE id = ? AND delivered = false")) {
+            ps.setLong(1, msgId);
+            ps.executeUpdate();
+        }
+    }
+
+    /** Thông báo trạng thái DELIVERED cần đẩy realtime cho người gửi khi người nhận vừa online. */
+    public record DeliveredNotice(long msgId, long convId, long senderId) {
+    }
+
+    /**
+     * [CSDL] Khi một người dùng online trở lại: đánh dấu mọi tin chưa delivered trong các hội thoại
+     * của họ, trả về danh sách để ClientHandler bắn MSG_DELIVERED cho người gửi đang online.
+     */
+    public List<DeliveredNotice> markDeliveredForUser(long userId) throws SQLException {
+        String sql = "UPDATE messages m SET delivered = true "
+                + "FROM members mem "
+                + "WHERE mem.conv_id = m.conv_id AND mem.user_id = ? "
+                + "  AND COALESCE(m.sender_id, -1) <> ? "
+                + "  AND m.delivered = false AND m.recalled = false "
+                + "  AND m.created_at >= mem.joined_at "
+                + "RETURNING m.id, m.conv_id, m.sender_id";
+        List<DeliveredNotice> notices = new ArrayList<>();
+        try (Connection c = db.open(); PreparedStatement ps = c.prepareStatement(sql)) {
+            ps.setLong(1, userId);
+            ps.setLong(2, userId);
+            try (ResultSet rs = ps.executeQuery()) {
+                while (rs.next()) {
+                    notices.add(new DeliveredNotice(rs.getLong(1), rs.getLong(2), rs.getLong(3)));
+                }
+            }
+        }
+        return notices;
+    }
+
+    /** [CSDL] Lấy fileId của tin nhắn nếu đúng người gửi, phục vụ xóa tệp khi thu hồi. */
+    public String filePathForSender(long msgId, long senderId) throws SQLException {
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement(
+                     "SELECT file_path FROM messages WHERE id = ? AND sender_id = ?")) {
+            ps.setLong(1, msgId);
+            ps.setLong(2, senderId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
+    }
+
+    /** [CSDL] Kiểm tra tin được reply có tồn tại và thuộc đúng hội thoại (chống rò rỉ nội dung chéo hội thoại). */
+    public boolean existsInConversation(long msgId, long convId) throws SQLException {
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement("SELECT 1 FROM messages WHERE id = ? AND conv_id = ?")) {
+            ps.setLong(1, msgId);
+            ps.setLong(2, convId);
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next();
+            }
+        }
+    }
+
     /**
      * [CSDL] Tải lịch sử tin nhắn theo phân trang ngược (cursor beforeId, lấy mới nhất trước rồi đảo ngược về thứ tự thời gian tăng dần).
      * Chỉ trả các tin có created_at >= vm.joined_at (thành viên mới vào nhóm không xem được tin cũ), kèm số người đã xem và toàn bộ reactions.
      */
     public List<Message> history(long convId, long viewerId, long beforeId, int limit) throws SQLException {
         String sql = "SELECT m.id, m.conv_id, COALESCE(m.sender_id, 0) AS sender_id, u.name AS sender_name, "
-                + "m.kind, m.content, m.file_path, m.file_name, m.file_size, m.duration_sec, m.reply_to, m.forwarded, m.recalled, "
+                + "m.kind, m.content, m.file_path, m.file_name, m.file_size, m.duration_sec, m.reply_to, m.forwarded, m.recalled, m.delivered, "
                 + "ru.name AS reply_sender, r.kind AS reply_kind, r.content AS reply_content, "
                 + "r.file_name AS reply_file_name, r.recalled AS reply_recalled, "
                 + "EXTRACT(EPOCH FROM m.created_at) * 1000 AS ts, "
@@ -92,7 +158,7 @@ public class MessageDao {
                 + "FROM messages m "
                 + "JOIN members vm ON vm.conv_id = m.conv_id AND vm.user_id = ? "
                 + "LEFT JOIN users u ON u.id = m.sender_id "
-                + "LEFT JOIN messages r ON r.id = m.reply_to "
+                + "LEFT JOIN messages r ON r.id = m.reply_to AND r.conv_id = m.conv_id "
                 + "LEFT JOIN users ru ON ru.id = r.sender_id "
                 + "WHERE m.conv_id = ? AND m.created_at >= vm.joined_at "
                 + (beforeId > 0 ? "AND m.id < ? " : "")
@@ -166,14 +232,14 @@ public class MessageDao {
     public List<Message> search(long convId, long viewerId, String query) throws SQLException {
         if (query == null || query.isBlank()) return List.of();
         String sql = "SELECT m.id, m.conv_id, COALESCE(m.sender_id, 0) AS sender_id, u.name AS sender_name, "
-                + "m.kind, m.content, m.file_path, m.file_name, m.file_size, m.duration_sec, m.reply_to, m.forwarded, m.recalled, "
+                + "m.kind, m.content, m.file_path, m.file_name, m.file_size, m.duration_sec, m.reply_to, m.forwarded, m.recalled, m.delivered, "
                 + "ru.name AS reply_sender, r.kind AS reply_kind, r.content AS reply_content, "
                 + "r.file_name AS reply_file_name, r.recalled AS reply_recalled, "
                 + "EXTRACT(EPOCH FROM m.created_at) * 1000 AS ts, 0 AS seen_count "
                 + "FROM messages m "
                 + "JOIN members vm ON vm.conv_id = m.conv_id AND vm.user_id = ? "
                 + "LEFT JOIN users u ON u.id = m.sender_id "
-                + "LEFT JOIN messages r ON r.id = m.reply_to "
+                + "LEFT JOIN messages r ON r.id = m.reply_to AND r.conv_id = m.conv_id "
                 + "LEFT JOIN users ru ON ru.id = r.sender_id "
                 + "WHERE m.conv_id = ? AND m.recalled = false AND m.created_at >= vm.joined_at "
                 + "AND m.content ILIKE ? ORDER BY m.id DESC LIMIT 50";
@@ -214,9 +280,11 @@ public class MessageDao {
                     rs.getString("reply_file_name"));
         }
         m.recalled = rs.getBoolean("recalled");
+        m.delivered = rs.getBoolean("delivered");
         m.createdAt = Math.round(rs.getDouble("ts"));
         m.seenCount = rs.getInt("seen_count");
-        m.deliveryState = m.seenCount > 0 ? Message.STATE_SEEN : Message.STATE_SENT;
+        m.deliveryState = m.seenCount > 0 ? Message.STATE_SEEN
+                : m.delivered ? Message.STATE_DELIVERED : Message.STATE_SENT;
         return m;
     }
 

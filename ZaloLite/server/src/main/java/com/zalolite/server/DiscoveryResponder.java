@@ -8,7 +8,9 @@ import java.net.MulticastSocket;
 import java.net.NetworkInterface;
 import java.net.SocketException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.List;
 
 /**
  * [CỔNG/GIAO THỨC] Bộ phản hồi tự động tìm kiếm máy chủ trong mạng LAN qua UDP Multicast / Broadcast.
@@ -90,7 +92,6 @@ public class DiscoveryResponder {
     /** [NHẬN] [GỬI] Vòng lặp lắng nghe gói UDP dò tìm và gửi phản hồi chứa cổng TCP/File về đúng IP:port của Client. */
     private void listenLoop() {
         byte[] buf = new byte[256];
-        byte[] replyBytes = (REPLY_PREFIX + tcpPort + ":" + filePort).getBytes(StandardCharsets.UTF_8);
         while (running) {
             try {
                 // [NHẬN] Chờ nhận DatagramPacket UDP từ Client (multicast, broadcast hoặc unicast)
@@ -99,7 +100,11 @@ public class DiscoveryResponder {
                 // [XỬ LÝ] Giải mã nội dung UTF-8 và kiểm tra có đúng lệnh dò tìm ZALOLITE_DISCOVER không
                 String payload = new String(packet.getData(), packet.getOffset(), packet.getLength(), StandardCharsets.UTF_8).trim();
                 if (PROBE.equals(payload)) {
-                    // [GỬI] Gửi gói UDP unicast trả lời "ZALOLITE_SERVER:<tcpPort>:<filePort>" về đúng địa chỉ người hỏi
+                    // Kèm danh sách IPv4 của server để client thử từng IP (hotspot/VPN/VMware có nhiều interface).
+                    String ips = String.join(",", localIPv4Addresses());
+                    String replyText = REPLY_PREFIX + tcpPort + ":" + filePort + (ips.isEmpty() ? "" : ":" + ips);
+                    byte[] replyBytes = replyText.getBytes(StandardCharsets.UTF_8);
+                    // [GỬI] Gửi gói UDP unicast trả lời về đúng địa chỉ người hỏi
                     DatagramPacket reply = new DatagramPacket(replyBytes, replyBytes.length, packet.getAddress(), packet.getPort());
                     socket.send(reply);
                 }
@@ -111,6 +116,28 @@ public class DiscoveryResponder {
                 // Keep listening on transient I/O errors.
             }
         }
+    }
+
+    /** Liệt kê IPv4 của các interface đang bật để client tự chọn IP reachable. */
+    private static List<String> localIPv4Addresses() {
+        List<String> ips = new ArrayList<>();
+        try {
+            Enumeration<NetworkInterface> ifaces = NetworkInterface.getNetworkInterfaces();
+            while (ifaces != null && ifaces.hasMoreElements()) {
+                NetworkInterface nif = ifaces.nextElement();
+                if (!nif.isUp() || nif.isLoopback()) continue;
+                Enumeration<InetAddress> addresses = nif.getInetAddresses();
+                while (addresses.hasMoreElements()) {
+                    InetAddress a = addresses.nextElement();
+                    if (a instanceof java.net.Inet4Address && !a.isLoopbackAddress()) {
+                        ips.add(a.getHostAddress());
+                    }
+                }
+            }
+        } catch (IOException ignored) {
+            // Trả về danh sách rỗng; client vẫn dùng IP nguồn của gói reply.
+        }
+        return ips;
     }
 
     /** Trả về cổng UDP thực tế socket đang lắng nghe. */

@@ -2,7 +2,9 @@ package com.zalolite.common;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.core.JsonParser;
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
@@ -23,6 +25,12 @@ import java.util.List;
 public class Packet {
     /** Jackson ObjectMapper dùng chung để chuyển đổi qua lại giữa Object Java và chuỗi JSON. */
     public static final ObjectMapper MAPPER = new ObjectMapper();
+
+    static {
+        // Chặn parser lenient: "{} trailing garbage" hoặc key trùng lặp không được chấp nhận.
+        MAPPER.enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        MAPPER.enable(JsonParser.Feature.STRICT_DUPLICATE_DETECTION);
+    }
 
     /** Tên loại gói tin (khai báo hằng trong PacketType). */
     public String type;

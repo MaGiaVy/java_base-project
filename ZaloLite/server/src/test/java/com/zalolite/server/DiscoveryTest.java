@@ -7,7 +7,7 @@ import java.net.DatagramSocket;
 import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DiscoveryTest {
 
@@ -21,11 +21,14 @@ class DiscoveryTest {
             InetAddress localhost = InetAddress.getByName("127.0.0.1");
             client.send(new DatagramPacket(probe, probe.length, localhost, responder.getLocalPort()));
 
-            byte[] buf = new byte[256];
+            byte[] buf = new byte[512];
             DatagramPacket reply = new DatagramPacket(buf, buf.length);
             client.receive(reply);
             String text = new String(reply.getData(), reply.getOffset(), reply.getLength(), StandardCharsets.UTF_8).trim();
-            assertEquals("ZALOLITE_SERVER:9000:9001", text);
+            // Reply có thể kèm danh sách IPv4 để client tự chọn IP reachable (hotspot/VPN/VMware).
+            assertTrue(text.equals("ZALOLITE_SERVER:9000:9001")
+                            || text.matches("ZALOLITE_SERVER:9000:9001(:\\d{1,3}(\\.\\d{1,3}){3}(,\\d{1,3}(\\.\\d{1,3}){3})*)?"),
+                    "Reply không đúng định dạng: " + text);
         } finally {
             responder.stop();
         }
