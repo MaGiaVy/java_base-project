@@ -22,6 +22,8 @@ import java.awt.datatransfer.Clipboard;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
 import java.awt.event.ActionEvent;
+import java.awt.event.FocusAdapter;
+import java.awt.event.FocusEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
@@ -92,7 +94,7 @@ public class ChatPanel extends JPanel {
     private boolean sentTypingTrue;
 
     // Composer & Voice VU bar & @mention
-    private final JTextField inputField = new JTextField();
+    private final EmojiTextField inputField = new EmojiTextField();
     private final JButton sendBtn = Theme.primaryButton("Gửi");
     private final JButton voiceBtn;
     private final JProgressBar transferBar = new JProgressBar(0, 100);
@@ -136,30 +138,32 @@ public class ChatPanel extends JPanel {
         header.setBackground(Color.WHITE);
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
-                BorderFactory.createEmptyBorder(10, 16, 10, 16)
+                BorderFactory.createEmptyBorder(12, 20, 12, 18)
         ));
 
         headerAvatar = new Theme.AvatarBadge(
-                conv.name, 40, Theme.avatarColor(conv.isGroup ? conv.id : conv.peerId, conv.isGroup),
+                conv.name, 44, Theme.avatarColor(conv.isGroup ? conv.id : conv.peerId, conv.isGroup),
                 !conv.isGroup, conv.peerOnline);
         header.add(headerAvatar, BorderLayout.WEST);
 
-        JPanel titleBox = new JPanel(new GridLayout(0, 1));
+        JPanel titleBox = new JPanel(new GridLayout(0, 1, 0, 2));
         titleBox.setOpaque(false);
-        titleLabel.setText(Theme.escapeHtml(conv.name));
-        titleLabel.setFont(Theme.uiFont(Font.BOLD, 15f));
+        titleLabel.setText(Theme.escapeHtml(Theme.truncate(conv.name, 30)));
+        titleLabel.setFont(Theme.uiFont(Font.BOLD, 16f));
         titleLabel.setForeground(Theme.TEXT_DARK);
-        subtitleLabel.setFont(Theme.uiFont(12f));
+        titleLabel.setToolTipText(conv.name);
+        subtitleLabel.setFont(Theme.uiFont(12.5f));
         refreshSubtitle();
         titleBox.add(titleLabel);
         titleBox.add(subtitleLabel);
         header.add(titleBox, BorderLayout.CENTER);
 
-        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 2));
+        JPanel headerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
         headerActions.setOpaque(false);
         if (!conv.isCloud) {
-            Theme.PillLabel p2pPill = new Theme.PillLabel("⚡ P2P", Theme.ITEM_SELECTED, Theme.PRIMARY_RED, 11.5f, true);
+            Theme.PillLabel p2pPill = new Theme.PillLabel("⚡ P2P", Theme.PURPLE_SOFT, Theme.PRIMARY_PURPLE, 10.5f, true);
             p2pPill.setToolTipText("File/ảnh/thoại ưu tiên P2P trực tiếp, tự chuyển về Server nếu ngoại tuyến");
+            p2pPill.setBorder(BorderFactory.createEmptyBorder(4, 9, 4, 9));
             headerActions.add(p2pPill);
         }
 
@@ -183,14 +187,19 @@ public class ChatPanel extends JPanel {
         topWrap.add(header, BorderLayout.NORTH);
 
         // --- Pin banner (hiện khi hội thoại có tin nhắn được ghim) ---
-        pinBanner.setBackground(new Color(0xF0F6FF));
+        pinBanner.setBackground(Theme.PRIMARY_SOFT);
         pinBanner.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 3, 1, 0, Theme.PRIMARY_RED),
-                BorderFactory.createEmptyBorder(6, 14, 6, 12)));
+                BorderFactory.createEmptyBorder(7, 16, 7, 12)));
         pinBannerLabel.setFont(Theme.emojiFont(12.5f));
         pinBannerLabel.setForeground(Theme.TEXT_DARK);
         pinBannerLabel.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
         pinBannerLabel.setToolTipText("Bấm để nhảy tới tin nhắn đã ghim");
+        ImageIcon pinIcon = EmojiAssets.icon("📌", 14);
+        if (pinIcon != null) {
+            pinBannerLabel.setIcon(pinIcon);
+            pinBannerLabel.setIconTextGap(5);
+        }
         pinBannerLabel.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -210,12 +219,15 @@ public class ChatPanel extends JPanel {
         searchBar.setBackground(Theme.SIDEBAR_BG);
         searchBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
-                BorderFactory.createEmptyBorder(8, 16, 8, 16)
+                BorderFactory.createEmptyBorder(10, 20, 10, 20)
         ));
         searchField.putClientProperty("JTextField.placeholderText", "Tìm tin nhắn trong hội thoại...");
+        Theme.styleSearch(searchField);
         JButton doSearchBtn = Theme.primaryButton("Tìm");
+        doSearchBtn.setPreferredSize(new Dimension(66, 38));
         JButton closeSearchBtn = Theme.softButton("Đóng");
-        JPanel searchInputRow = new JPanel(new BorderLayout(6, 0));
+        closeSearchBtn.setPreferredSize(new Dimension(66, 38));
+        JPanel searchInputRow = new JPanel(new BorderLayout(8, 0));
         searchInputRow.setOpaque(false);
         searchInputRow.add(searchField, BorderLayout.CENTER);
         JPanel searchBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
@@ -227,8 +239,9 @@ public class ChatPanel extends JPanel {
         searchResultsPanel.setLayout(new BoxLayout(searchResultsPanel, BoxLayout.Y_AXIS));
         searchResultsPanel.setBackground(Color.WHITE);
         searchResultsScroll = new JScrollPane(searchResultsPanel);
-        searchResultsScroll.setPreferredSize(new Dimension(0, 130));
+        searchResultsScroll.setPreferredSize(new Dimension(0, 150));
         searchResultsScroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_PINK));
+        searchResultsScroll.getViewport().setBackground(Color.WHITE);
         searchResultsScroll.setVisible(false);
 
         searchBar.add(searchInputRow, BorderLayout.NORTH);
@@ -248,7 +261,7 @@ public class ChatPanel extends JPanel {
         // --- Message list ---
         messagesBox.setLayout(new BoxLayout(messagesBox, BoxLayout.Y_AXIS));
         messagesBox.setBackground(Theme.CHAT_BG);
-        messagesBox.setBorder(BorderFactory.createEmptyBorder(10, 4, 10, 4));
+        messagesBox.setBorder(BorderFactory.createEmptyBorder(14, 6, 14, 6));
 
         loadMoreBtn.setAlignmentX(CENTER_ALIGNMENT);
         loadMoreBtn.addActionListener(e -> loadOlderHistory());
@@ -268,38 +281,39 @@ public class ChatPanel extends JPanel {
         topBottom.setOpaque(false);
         typingLabel.setFont(Theme.uiFont(Font.ITALIC, 11.5f));
         typingLabel.setForeground(Theme.TEXT_MUTED);
-        typingLabel.setBorder(BorderFactory.createEmptyBorder(4, 16, 2, 16));
+        typingLabel.setBorder(BorderFactory.createEmptyBorder(6, 20, 2, 20));
         topBottom.add(typingLabel, BorderLayout.NORTH);
 
         transferBar.setStringPainted(true);
         transferBar.setForeground(Theme.PRIMARY_RED);
-        transferBar.setBackground(Theme.BUBBLE_OTHER);
+        transferBar.setBackground(Theme.PRIMARY_SOFT);
         transferBar.setFont(Theme.uiFont(Font.BOLD, 11f));
         transferBar.setPreferredSize(new Dimension(0, 18));
+        transferBar.setBorder(BorderFactory.createEmptyBorder());
         transferBar.setVisible(false);
 
         replyBar.setBackground(Theme.BUBBLE_OTHER);
         replyBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 3, 0, 0, Theme.PRIMARY_PURPLE),
-                BorderFactory.createEmptyBorder(4, 10, 4, 10)));
+                BorderFactory.createEmptyBorder(6, 14, 6, 10)));
         replyBarLabel.setFont(Theme.emojiFont(12f));
         replyBarLabel.setForeground(Theme.TEXT_DARK);
         JButton cancelReplyBtn = iconButton("✕", "Huỷ trả lời");
-        cancelReplyBtn.setPreferredSize(new Dimension(24, 24));
+        cancelReplyBtn.setPreferredSize(new Dimension(26, 26));
         cancelReplyBtn.addActionListener(e -> clearReply());
         replyBar.add(replyBarLabel, BorderLayout.CENTER);
         replyBar.add(cancelReplyBtn, BorderLayout.EAST);
         replyBar.setVisible(false);
 
-        voiceBar.setBackground(new Color(0xFEF2F2));
+        voiceBar.setBackground(Theme.DANGER_SOFT);
         voiceBar.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 3, 0, 0, Theme.DANGER_RED),
-                BorderFactory.createEmptyBorder(5, 12, 5, 10)));
+                BorderFactory.createEmptyBorder(6, 14, 6, 12)));
         voiceTimeLabel.setFont(Theme.emojiFont(Font.BOLD, 12f));
         voiceTimeLabel.setForeground(Theme.DANGER_RED);
         voiceVuBar.setForeground(Theme.DANGER_RED);
         voiceVuBar.setBackground(Color.WHITE);
-        voiceVuBar.setPreferredSize(new Dimension(120, 12));
+        voiceVuBar.setPreferredSize(new Dimension(120, 10));
         voiceVuBar.setStringPainted(false);
         JPanel voiceLeft = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
         voiceLeft.setOpaque(false);
@@ -331,12 +345,13 @@ public class ChatPanel extends JPanel {
         // Composer 2 tầng giống Zalo PC: hàng icon công cụ trên + hàng nhập liệu rộng phía dưới
         JPanel composer = new JPanel(new BorderLayout());
         composer.setBackground(Color.WHITE);
+        composer.setBorder(BorderFactory.createMatteBorder(1, 0, 0, 0, Theme.BORDER_PINK));
 
         JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 3));
         toolbar.setBackground(Color.WHITE);
         toolbar.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 1, 0, new Color(0xE5E7EB)),
-                BorderFactory.createEmptyBorder(2, 10, 2, 10)));
+                BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
+                BorderFactory.createEmptyBorder(2, 14, 2, 14)));
 
         JButton emojiBtn = iconButton("", "Chèn biểu tượng cảm xúc");
         ImageIcon smileIcon = EmojiAssets.icon("😊", 20);
@@ -344,7 +359,7 @@ public class ChatPanel extends JPanel {
         else emojiBtn.setText("😊");
         emojiBtn.addActionListener(e -> {
             EmojiPicker picker = new EmojiPicker(this::insertEmoji);
-            picker.show(emojiBtn, 0, -240);
+            picker.show(emojiBtn, 0, -picker.getPreferredSize().height - 6);
         });
         toolbar.add(emojiBtn);
 
@@ -371,16 +386,37 @@ public class ChatPanel extends JPanel {
 
         JPanel inputRow = new JPanel(new BorderLayout(8, 0));
         inputRow.setBackground(Color.WHITE);
-        inputRow.setBorder(BorderFactory.createEmptyBorder(8, 12, 10, 12));
+        inputRow.setBorder(BorderFactory.createEmptyBorder(10, 16, 12, 16));
 
-        inputField.setFont(Theme.emojiFont(13.5f));
-        inputField.putClientProperty("JTextField.placeholderText",
-                (conv.isGroup ? "Nhập @, tin nhắn tới " : "Nhập tin nhắn tới ") + conv.name + "...");
-        inputField.putClientProperty("FlatLaf.style", "borderWidth:0; focusWidth:0; background:#FFFFFF");
-        inputField.setPreferredSize(new Dimension(0, 38));
-        inputRow.add(inputField, BorderLayout.CENTER);
+        inputField.setPlaceholder((conv.isGroup ? "Nhập @, tin nhắn tới " : "Nhập tin nhắn tới ") + conv.name + "...");
+        inputField.setToolTipText("Nhập tin nhắn rồi nhấn Enter để gửi");
+        Theme.RoundedPanel inputShell = new Theme.RoundedPanel(14, Color.WHITE, null, Theme.BORDER_PINK);
+        inputShell.setLayout(new BorderLayout());
+        inputShell.setPreferredSize(new Dimension(0, 44));
+        JScrollPane inputScroll = new JScrollPane(inputField,
+                JScrollPane.VERTICAL_SCROLLBAR_NEVER, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        inputScroll.setBorder(BorderFactory.createEmptyBorder());
+        inputScroll.setOpaque(false);
+        inputScroll.getViewport().setOpaque(false);
+        inputShell.add(inputScroll, BorderLayout.CENTER);
+        inputField.addFocusListener(new FocusAdapter() {
+            @Override
+            public void focusGained(FocusEvent e) {
+                inputShell.setBorderColor(Theme.PRIMARY_PURPLE);
+            }
 
-        sendBtn.setPreferredSize(new Dimension(78, 38));
+            @Override
+            public void focusLost(FocusEvent e) {
+                inputShell.setBorderColor(Theme.BORDER_PINK);
+            }
+        });
+        inputRow.add(inputShell, BorderLayout.CENTER);
+
+        sendBtn.setText("Gửi");
+        sendBtn.setFont(Theme.emojiFont(Font.BOLD, 13f));
+        sendBtn.setPreferredSize(new Dimension(84, 44));
+        sendBtn.setToolTipText("Gửi tin nhắn (Enter)");
+        sendBtn.setEnabled(false);
         inputRow.add(sendBtn, BorderLayout.EAST);
         composer.add(inputRow, BorderLayout.CENTER);
 
@@ -431,7 +467,7 @@ public class ChatPanel extends JPanel {
     }
 
     public void setDraftText(String text) {
-        inputField.setText(text == null ? "" : text);
+        inputField.setPlainText(text == null ? "" : text);
     }
 
     public void updateConversation(Conversation updated) {
@@ -444,7 +480,8 @@ public class ChatPanel extends JPanel {
         conv.pinnedMsgId = updated.pinnedMsgId;
         conv.pinnedMsgSender = updated.pinnedMsgSender;
         conv.pinnedMsgPreview = updated.pinnedMsgPreview;
-        titleLabel.setText(Theme.escapeHtml(conv.name));
+        titleLabel.setText(Theme.escapeHtml(Theme.truncate(conv.name, 30)));
+        titleLabel.setToolTipText(conv.name);
         headerAvatar.setNameAndColor(
                 conv.name,
                 Theme.avatarColor(conv.isGroup ? conv.id : conv.peerId, conv.isGroup),
@@ -489,23 +526,14 @@ public class ChatPanel extends JPanel {
     }
 
     private JButton iconButton(String emoji, String tooltip) {
-        JButton b = new JButton(emoji);
-        b.setFont(Theme.emojiFont(16f));
-        b.setToolTipText(tooltip);
-        b.setFocusPainted(false);
-        b.setBorderPainted(false);
-        b.setContentAreaFilled(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setPreferredSize(new Dimension(34, 34));
+        ImageIcon colored = EmojiAssets.icon(emoji, 18);
+        JButton b = new Theme.IconButton(colored == null ? emoji : "", tooltip);
+        if (colored != null) b.setIcon(colored);
         return b;
     }
 
     private void insertEmoji(String emoji) {
-        int pos = inputField.getCaretPosition();
-        String cur = inputField.getText();
-        String next = cur.substring(0, pos) + emoji + cur.substring(pos);
-        inputField.setText(next);
-        inputField.setCaretPosition(pos + emoji.length());
+        inputField.insertEmojiAtCaret(emoji);
         inputField.requestFocusInWindow();
     }
 
@@ -531,25 +559,32 @@ public class ChatPanel extends JPanel {
                 res -> {
                     searchResultsPanel.removeAll();
                     if (!res.isOk()) {
-                        searchResultsPanel.add(new JLabel("Lỗi tìm kiếm: " + res.str("error")));
+                        JLabel error = new JLabel("  Lỗi tìm kiếm: " + Theme.escapeHtml(res.str("error")));
+                        error.setFont(Theme.uiFont(12.5f));
+                        error.setForeground(Theme.DANGER_RED);
+                        searchResultsPanel.add(error);
                     } else {
                         List<Message> found = res.getList("messages", Message.class);
                         if (found.isEmpty()) {
                             JLabel empty = new JLabel("  Không tìm thấy tin nhắn nào khớp \"" + Theme.escapeHtml(q) + "\"");
+                            empty.setFont(Theme.uiFont(12.5f));
                             empty.setForeground(Theme.TEXT_MUTED);
                             searchResultsPanel.add(empty);
                         } else {
                             for (Message m : found) {
-                                JButton item = new JButton(
-                                        (m.senderName == null ? "" : m.senderName + ": ")
-                                                + (m.content == null ? "" : m.content)
-                                                + "  (" + Theme.formatShortTime(m.createdAt) + ")");
+                                String full = (m.senderName == null ? "" : m.senderName + ": ")
+                                        + (m.content == null ? "" : m.content)
+                                        + "  (" + Theme.formatShortTime(m.createdAt) + ")";
+                                JButton item = new JButton(Theme.escapeHtml(Theme.truncate(full, 68)));
                                 item.setFont(Theme.emojiFont(12f));
+                                item.setForeground(Theme.TEXT_BODY);
                                 item.setHorizontalAlignment(SwingConstants.LEFT);
                                 item.setBorderPainted(false);
                                 item.setContentAreaFilled(false);
+                                item.setFocusPainted(false);
+                                item.setToolTipText(full);
                                 item.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                                item.setMaximumSize(new Dimension(Integer.MAX_VALUE, 28));
+                                item.setMaximumSize(new Dimension(Integer.MAX_VALUE, 30));
                                 item.addActionListener(ev -> scrollToMessage(m.id));
                                 searchResultsPanel.add(item);
                             }
@@ -692,8 +727,8 @@ public class ChatPanel extends JPanel {
         p.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
         Theme.PillLabel pill = new Theme.PillLabel(
                 Theme.formatDateDivider(epochMillis),
-                new Color(0xD5D9DF), new Color(0x334155), 11f, false);
-        pill.setBorder(BorderFactory.createEmptyBorder(3, 12, 3, 12));
+                Theme.SURFACE_SUBTLE, Theme.TEXT_MUTED, 11f, false);
+        pill.setBorder(BorderFactory.createEmptyBorder(4, 14, 4, 14));
         p.add(pill);
         return p;
     }
@@ -713,6 +748,12 @@ public class ChatPanel extends JPanel {
         messagesBox.revalidate();
         messagesBox.repaint();
         scrollToBottom();
+
+        // Video mình vừa gửi: tự phát ngay trong khung chat (giống Zalo), không bắt bấm "Phát".
+        // Chỉ tự phát khi panel đang thực sự hiển thị, tránh phát tiếng từ hội thoại đã bị ẩn.
+        if (Message.KIND_VIDEO.equals(m.kind) && m.senderId == me.id && isShowing()) {
+            bubble.autoPlayVideo();
+        }
     }
 
     private void scrollToBottom() {
@@ -730,7 +771,7 @@ public class ChatPanel extends JPanel {
         if (text.isEmpty()) return;
         Long replyId = replyTarget == null ? null : replyTarget.id;
         clearReply();
-        inputField.setText("");
+        inputField.setPlainText("");
         typingStopTimer.stop();
         sendTypingState(false);
         sendBtn.setEnabled(false);
@@ -746,7 +787,7 @@ public class ChatPanel extends JPanel {
                     return conn.request(req);
                 },
                 res -> {
-                    sendBtn.setEnabled(true);
+                    sendBtn.setEnabled(!inputField.getText().trim().isEmpty());
                     if (!res.isOk()) {
                         JOptionPane.showMessageDialog(this, res.str("error"));
                         return;
@@ -758,7 +799,7 @@ public class ChatPanel extends JPanel {
                     }
                 },
                 err -> {
-                    sendBtn.setEnabled(true);
+                    sendBtn.setEnabled(!inputField.getText().trim().isEmpty());
                     JOptionPane.showMessageDialog(this, err);
                 }
         );
@@ -1258,7 +1299,7 @@ public class ChatPanel extends JPanel {
             String who = (conv.pinnedMsgSender == null || conv.pinnedMsgSender.isBlank()) ? "" : conv.pinnedMsgSender + ": ";
             String prev = conv.pinnedMsgPreview == null ? "" : conv.pinnedMsgPreview;
             if (prev.length() > 80) prev = prev.substring(0, 80) + "…";
-            pinBannerLabel.setText("📌 Tin ghim — " + Theme.escapeHtml(who) + Theme.escapeHtml(prev));
+            pinBannerLabel.setText("Tin ghim — " + Theme.escapeHtml(who) + Theme.escapeHtml(prev));
             pinBanner.setVisible(true);
         } else {
             pinBanner.setVisible(false);
@@ -1304,6 +1345,7 @@ public class ChatPanel extends JPanel {
     private void onInputChanged() {
         checkMentionPopup();
         boolean hasText = !inputField.getText().trim().isEmpty();
+        sendBtn.setEnabled(hasText);
         if (!hasText) {
             typingStopTimer.stop();
             sendTypingState(false);
@@ -1372,7 +1414,7 @@ public class ChatPanel extends JPanel {
                 if (atIdx >= 0 && atIdx <= caret) {
                     String ins = "@" + u.name + " ";
                     String next = cur.substring(0, atIdx) + ins + cur.substring(caret);
-                    inputField.setText(next);
+                    inputField.setPlainText(next);
                     inputField.setCaretPosition(atIdx + ins.length());
                 }
                 mentionPopup.setVisible(false);

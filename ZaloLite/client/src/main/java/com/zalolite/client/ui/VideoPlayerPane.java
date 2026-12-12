@@ -16,6 +16,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
+import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.io.File;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -30,7 +31,7 @@ public class VideoPlayerPane extends JPanel {
     private static final Color TEXT_LIGHT = new Color(0xF9FAFB);
     private static final Color TEXT_SUB = new Color(0xD1D5DB);
     private static final int INLINE_WIDTH = 300;
-    private static final int INLINE_HEIGHT = 225;
+    private static final int INLINE_HEIGHT = 244;
     private static final int INLINE_VIDEO_HEIGHT = 178;
     private static final int SLIDER_MAX = 1000;
 
@@ -50,15 +51,16 @@ public class VideoPlayerPane extends JPanel {
     private final String fileName;
     private final Runnable onDownloadClick;
     private final Runnable onOpenExternal;
+    private final boolean dialogMode;
 
     private final CardLayout viewportCards = new CardLayout();
     private final JPanel viewport = new JPanel(viewportCards);
     private final JPanel fxHost = new JPanel(new BorderLayout());
-    private final JButton playPauseBtn;
+    private final ControlButton playPauseBtn;
     private final JSlider seekSlider;
     private final JLabel timeLabel;
-    private final JButton muteBtn;
-    private final JButton fullBtn;
+    private final ControlButton muteBtn;
+    private final ControlButton fullBtn;
 
     private final AtomicBoolean disposed = new AtomicBoolean(false);
     private final AtomicBoolean syncingSlider = new AtomicBoolean(false);
@@ -67,9 +69,11 @@ public class VideoPlayerPane extends JPanel {
     private volatile MediaPlayer mediaPlayer;
     private volatile boolean initialized;
     private volatile boolean playing;
+    private volatile boolean atEnd;
     private volatile boolean muted;
     private volatile boolean failed;
     private volatile double totalDurationMs;
+    private int playRetries;
 
     public VideoPlayerPane(File videoFile, String fileName, long fileSize,
                            Runnable onDownloadClick, Runnable onOpenExternal) {
@@ -84,6 +88,7 @@ public class VideoPlayerPane extends JPanel {
                 : (videoFile != null ? videoFile.getName() : "Video");
         this.onDownloadClick = onDownloadClick;
         this.onOpenExternal = onOpenExternal;
+        this.dialogMode = dialogMode;
 
         setOpaque(false);
         setLayout(new BorderLayout(0, 0));
@@ -110,9 +115,13 @@ public class VideoPlayerPane extends JPanel {
         viewportCards.show(viewport, CARD_PREVIEW);
         add(viewport, BorderLayout.CENTER);
 
-        playPauseBtn = createControlButton("▶", "Phát / Tạm dừng");
+        playPauseBtn = new ControlButton(ControlKind.PLAY, "Phát / Tạm dừng");
         playPauseBtn.addActionListener(e -> togglePlayPause());
 
+        // FlatLaf đọc màu slider từ UIManager; đặt trước khi tạo để thanh tua theo màu thương hiệu.
+        UIManager.put("Slider.thumbColor", Theme.PRIMARY_RED);
+        UIManager.put("Slider.trackColor", new Color(0x4B5563));
+        UIManager.put("Slider.hoverThumbColor", Theme.PRIMARY_RED_DARK);
         seekSlider = new JSlider(0, SLIDER_MAX, 0);
         seekSlider.setOpaque(false);
         seekSlider.setFocusable(false);
@@ -125,44 +134,49 @@ public class VideoPlayerPane extends JPanel {
         timeLabel.setForeground(TEXT_SUB);
         timeLabel.setBorder(BorderFactory.createEmptyBorder(0, 3, 0, 3));
 
-        muteBtn = createControlButton("🔊", "Tắt / Bật tiếng");
+        muteBtn = new ControlButton(ControlKind.VOLUME, "Tắt / Bật tiếng");
         muteBtn.addActionListener(e -> toggleMute());
 
-        fullBtn = createControlButton("⛶", "Xem toàn màn hình");
+        fullBtn = new ControlButton(ControlKind.FULLSCREEN, "Xem toàn màn hình");
         fullBtn.setVisible(!dialogMode);
         fullBtn.addActionListener(e -> openFullDialog());
 
-        JButton downloadBtn = new JButton("💾 Lưu");
-        downloadBtn.setFont(Theme.emojiFont(Font.BOLD, 11.5f));
-        downloadBtn.setForeground(TEXT_LIGHT);
-        downloadBtn.setToolTipText("Tải video về máy");
-        downloadBtn.setFocusPainted(false);
-        downloadBtn.setBorderPainted(false);
-        downloadBtn.setContentAreaFilled(false);
-        downloadBtn.setOpaque(false);
-        downloadBtn.setMargin(new Insets(1, 4, 1, 4));
-        downloadBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        ControlButton downloadBtn = new ControlButton(ControlKind.SAVE, "Tải video về máy");
         downloadBtn.setVisible(onDownloadClick != null);
         downloadBtn.addActionListener(e -> {
             if (this.onDownloadClick != null) this.onDownloadClick.run();
         });
 
+        JPanel leftControls = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0));
+        leftControls.setOpaque(false);
+        leftControls.add(playPauseBtn);
+        leftControls.add(timeLabel);
+
         JPanel rightControls = new JPanel(new FlowLayout(FlowLayout.RIGHT, 1, 0));
         rightControls.setOpaque(false);
-        rightControls.add(timeLabel);
         rightControls.add(muteBtn);
         if (!dialogMode) {
             rightControls.add(fullBtn);
         }
         rightControls.add(downloadBtn);
 
-        JPanel controlBar = new JPanel(new BorderLayout(3, 0));
+        // Hai hàng: thanh tua chiếm trọn chiều ngang (dễ kéo), hàng dưới là nút điều khiển.
+        JPanel buttonsRow = new JPanel(new BorderLayout());
+        buttonsRow.setOpaque(false);
+        buttonsRow.add(leftControls, BorderLayout.WEST);
+        buttonsRow.add(rightControls, BorderLayout.EAST);
+
+        JPanel sliderRow = new JPanel(new BorderLayout());
+        sliderRow.setOpaque(false);
+        sliderRow.setBorder(BorderFactory.createEmptyBorder(0, 1, 0, 1));
+        sliderRow.add(seekSlider, BorderLayout.CENTER);
+
+        JPanel controlBar = new JPanel(new BorderLayout(0, 0));
         controlBar.setOpaque(true);
         controlBar.setBackground(CONTROL_BG);
-        controlBar.setBorder(BorderFactory.createEmptyBorder(4, 5, 4, 5));
-        controlBar.add(playPauseBtn, BorderLayout.WEST);
-        controlBar.add(seekSlider, BorderLayout.CENTER);
-        controlBar.add(rightControls, BorderLayout.EAST);
+        controlBar.setBorder(BorderFactory.createEmptyBorder(2, 6, 3, 6));
+        controlBar.add(sliderRow, BorderLayout.NORTH);
+        controlBar.add(buttonsRow, BorderLayout.CENTER);
 
         add(controlBar, BorderLayout.SOUTH);
     }
@@ -265,19 +279,103 @@ public class VideoPlayerPane extends JPanel {
         return err;
     }
 
-    private JButton createControlButton(String icon, String tooltip) {
-        JButton b = new JButton(icon);
-        b.setFont(Theme.emojiFont(12.5f));
-        b.setForeground(TEXT_LIGHT);
-        b.setToolTipText(tooltip);
-        b.setFocusPainted(false);
-        b.setBorderPainted(false);
-        b.setContentAreaFilled(false);
-        b.setOpaque(false);
-        b.setMargin(new Insets(1, 3, 1, 3));
-        b.setPreferredSize(new Dimension(26, 26));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        return b;
+    private enum ControlKind { PLAY, PAUSE, VOLUME, MUTE, FULLSCREEN, SAVE }
+
+    /**
+     * Nút điều khiển vẽ icon bằng Java2D thay vì glyph/emoji — tránh ô "..." khi font
+     * hệ thống thiếu ký tự ▶/⏸/🔊/⛶, đồng thời giữ kích thước ổn định ở mọi DPI.
+     */
+    private static final class ControlButton extends JButton {
+        private ControlKind kind;
+
+        ControlButton(ControlKind kind, String tooltip) {
+            this.kind = kind;
+            setToolTipText(tooltip);
+            getAccessibleContext().setAccessibleName(tooltip);
+            setForeground(TEXT_LIGHT);
+            setFocusPainted(false);
+            setBorderPainted(false);
+            setContentAreaFilled(false);
+            setOpaque(false);
+            setRolloverEnabled(true);
+            setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+            Dimension d = new Dimension(28, 28);
+            setPreferredSize(d);
+            setMinimumSize(d);
+            setMaximumSize(d);
+        }
+
+        void setKind(ControlKind kind) {
+            this.kind = kind;
+            repaint();
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            if (isEnabled() && (getModel().isRollover() || getModel().isPressed())) {
+                g2.setColor(new Color(255, 255, 255, getModel().isPressed() ? 34 : 20));
+                g2.fillRoundRect(0, 0, w, h, 8, 8);
+            }
+            g2.setColor(isEnabled() ? getForeground() : new Color(0x9CA3AF));
+            g2.setStroke(new BasicStroke(1.8f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+            double cx = w / 2.0;
+            double cy = h / 2.0;
+            switch (kind) {
+                case PLAY -> {
+                    Path2D p = new Path2D.Double();
+                    p.moveTo(cx - 4.5, cy - 6);
+                    p.lineTo(cx + 6, cy);
+                    p.lineTo(cx - 4.5, cy + 6);
+                    p.closePath();
+                    g2.fill(p);
+                }
+                case PAUSE -> {
+                    g2.fillRoundRect((int) cx - 5, (int) cy - 6, 4, 12, 2, 2);
+                    g2.fillRoundRect((int) cx + 1, (int) cy - 6, 4, 12, 2, 2);
+                }
+                case VOLUME, MUTE -> {
+                    Path2D speaker = new Path2D.Double();
+                    speaker.moveTo(cx - 8, cy - 2.5);
+                    speaker.lineTo(cx - 4, cy - 2.5);
+                    speaker.lineTo(cx, cy - 7);
+                    speaker.lineTo(cx, cy + 7);
+                    speaker.lineTo(cx - 4, cy + 2.5);
+                    speaker.lineTo(cx - 8, cy + 2.5);
+                    speaker.closePath();
+                    g2.fill(speaker);
+                    if (kind == ControlKind.MUTE) {
+                        g2.drawLine((int) cx + 3, (int) cy - 3, (int) cx + 8, (int) cy + 3);
+                        g2.drawLine((int) cx + 3, (int) cy + 3, (int) cx + 8, (int) cy - 3);
+                    } else {
+                        g2.drawArc((int) cx - 1, (int) cy - 4, 8, 8, -50, 100);
+                        g2.drawArc((int) cx - 1, (int) cy - 7, 14, 14, -50, 100);
+                    }
+                }
+                case FULLSCREEN -> {
+                    int x1 = (int) cx - 7, x2 = (int) cx + 7;
+                    int y1 = (int) cy - 7, y2 = (int) cy + 7;
+                    g2.drawLine(x1, y1 + 4, x1, y1);
+                    g2.drawLine(x1, y1, x1 + 4, y1);
+                    g2.drawLine(x2 - 4, y1, x2, y1);
+                    g2.drawLine(x2, y1, x2, y1 + 4);
+                    g2.drawLine(x1, y2 - 4, x1, y2);
+                    g2.drawLine(x1, y2, x1 + 4, y2);
+                    g2.drawLine(x2 - 4, y2, x2, y2);
+                    g2.drawLine(x2, y2 - 4, x2, y2);
+                }
+                case SAVE -> {
+                    g2.drawLine((int) cx, (int) cy - 7, (int) cx, (int) cy + 3);
+                    g2.drawLine((int) cx - 4, (int) cy - 1, (int) cx, (int) cy + 3);
+                    g2.drawLine((int) cx + 4, (int) cy - 1, (int) cx, (int) cy + 3);
+                    g2.drawLine((int) cx - 7, (int) cy + 7, (int) cx + 7, (int) cy + 7);
+                }
+            }
+            g2.dispose();
+        }
     }
 
     private void startPlayback() {
@@ -308,7 +406,7 @@ public class VideoPlayerPane extends JPanel {
             fxHost.revalidate();
         }
         initialized = true;
-        playPauseBtn.setText("⏸");
+        playPauseBtn.setKind(ControlKind.PAUSE);
         viewportCards.show(viewport, CARD_VIDEO);
 
         final JFXPanel targetPanel = fxPanel;
@@ -318,32 +416,42 @@ public class VideoPlayerPane extends JPanel {
             try {
                 Platform.setImplicitExit(false);
                 Media media = new Media(mediaUri);
-                media.setOnError(() -> SwingUtilities.invokeLater(this::showErrorState));
+                media.setOnError(() -> {
+                    System.err.println("[WARN] Không đọc được video: " + media.getError());
+                    SwingUtilities.invokeLater(this::showErrorState);
+                });
 
                 MediaPlayer mp = new MediaPlayer(media);
                 mp.setMute(muted);
-                mp.setOnError(() -> SwingUtilities.invokeLater(this::showErrorState));
+                mp.setOnError(() -> {
+                    System.err.println("[WARN] Không phát được video: " + mp.getError());
+                    SwingUtilities.invokeLater(this::showErrorState);
+                });
                 mp.totalDurationProperty().addListener((obs, oldDur, newDur) -> updateTotalDuration(newDur));
                 mp.setOnReady(() -> {
                     updateTotalDuration(mp.getTotalDuration());
                     if (!disposed.get()) {
+                        System.out.println("[INFO] Phát video: " + fileName);
                         mp.play();
                     }
                 });
                 mp.setOnPlaying(() -> {
+                    atEnd = false;
                     playing = true;
-                    SwingUtilities.invokeLater(() -> playPauseBtn.setText("⏸"));
+                    SwingUtilities.invokeLater(() -> playPauseBtn.setKind(ControlKind.PAUSE));
                 });
                 mp.setOnPaused(() -> {
                     playing = false;
-                    SwingUtilities.invokeLater(() -> playPauseBtn.setText("▶"));
+                    SwingUtilities.invokeLater(() -> playPauseBtn.setKind(ControlKind.PLAY));
                 });
                 mp.setOnEndOfMedia(() -> {
+                    atEnd = true;
                     playing = false;
-                    mp.pause();
-                    mp.seek(Duration.ZERO);
+                    // stop() chứ không phải pause()+seek(ZERO): seek khi player còn ở trạng thái
+                    // phát sẽ tự chạy lại clip, gây lặp vô hạn và icon kẹt ở "phát".
+                    mp.stop();
                     SwingUtilities.invokeLater(() -> {
-                        playPauseBtn.setText("▶");
+                        playPauseBtn.setKind(ControlKind.PLAY);
                         syncingSlider.set(true);
                         try {
                             seekSlider.setValue(0);
@@ -375,7 +483,13 @@ public class VideoPlayerPane extends JPanel {
                 root.setStyle("-fx-background-color: #111827;");
                 view.fitWidthProperty().bind(root.widthProperty());
                 view.fitHeightProperty().bind(root.heightProperty());
-                root.setOnMouseClicked(ev -> SwingUtilities.invokeLater(this::togglePlayPause));
+                root.setOnMouseClicked(ev -> {
+                    if (ev.getClickCount() >= 2 && !dialogMode) {
+                        SwingUtilities.invokeLater(this::openFullDialog);
+                    } else {
+                        SwingUtilities.invokeLater(this::togglePlayPause);
+                    }
+                });
 
                 Scene scene = new Scene(root, javafx.scene.paint.Color.web("#111827"));
                 targetPanel.setScene(scene);
@@ -406,6 +520,15 @@ public class VideoPlayerPane extends JPanel {
 
     /** Phát ngay (dùng khi bubble vừa tải xong video và muốn người dùng xem luôn). */
     public void play() {
+        if (disposed.get() || failed) return;
+        // Bubble vừa được thêm vào chat có thể chưa kịp layout; chờ panel hiển thị
+        // rồi mới khởi tạo MediaPlayer, tránh trường hợp player đứng ở khung xem trước.
+        if (!isShowing() || getWidth() <= 0 || getHeight() <= 0) {
+            if (playRetries++ < 40) {
+                SwingUtilities.invokeLater(this::play);
+            }
+            return;
+        }
         startPlayback();
     }
 
@@ -421,10 +544,15 @@ public class VideoPlayerPane extends JPanel {
     private void resumeOrPause(boolean shouldPlay) {
         MediaPlayer mp = mediaPlayer;
         if (mp == null || disposed.get()) return;
+        boolean restart = shouldPlay && atEnd;
         Platform.runLater(() -> {
             if (disposed.get()) return;
             try {
                 if (shouldPlay) {
+                    if (restart) {
+                        atEnd = false;
+                        mp.seek(Duration.ZERO);
+                    }
                     mp.play();
                 } else {
                     mp.pause();
@@ -436,7 +564,7 @@ public class VideoPlayerPane extends JPanel {
 
     private void toggleMute() {
         muted = !muted;
-        muteBtn.setText(muted ? "🔇" : "🔊");
+        muteBtn.setKind(muted ? ControlKind.MUTE : ControlKind.VOLUME);
         MediaPlayer mp = mediaPlayer;
         if (mp != null && !disposed.get()) {
             boolean targetMute = muted;
@@ -475,7 +603,7 @@ public class VideoPlayerPane extends JPanel {
         if (disposed.get()) return;
         failed = true;
         playing = false;
-        playPauseBtn.setText("▶");
+        playPauseBtn.setKind(ControlKind.PLAY);
         playPauseBtn.setEnabled(false);
         seekSlider.setEnabled(false);
         MediaPlayer mp = mediaPlayer;

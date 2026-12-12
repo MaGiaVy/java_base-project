@@ -11,6 +11,7 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.geom.Ellipse2D;
 import java.net.ConnectException;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
@@ -19,10 +20,10 @@ import java.util.prefs.Preferences;
 
 /**
  * Màn hình đăng nhập chính của ZaloLite Client.
- * Hỗ trợ:
- *  - Nhập địa chỉ server (ưu tiên server đã lưu, lần đầu tự dò LAN) hoặc bấm nút "LAN" để dò lại qua UDP ({@link LanDiscovery}).
- *  - Đăng nhập qua TLS ({@code LOGIN}), mở {@link MainFrame} khi thành công.
- *  - Mở hộp thoại đăng ký ({@link RegisterDialog}) và quên mật khẩu OTP ({@link ForgotPasswordDialog}).
+ *
+ * <p>Bố cục 2 cột: hero thương hiệu rose–violet bên trái, form đăng nhập bên phải.
+ * Hỗ trợ nhập địa chỉ server, tự dò LAN qua UDP ({@link LanDiscovery}), đăng nhập TLS
+ * ({@code LOGIN}), mở {@link MainFrame} khi thành công, và các hộp thoại đăng ký/quên mật khẩu.</p>
  */
 public class LoginFrame extends JFrame {
     private static final String PREF_SERVER = "server";
@@ -37,105 +38,30 @@ public class LoginFrame extends JFrame {
     private final JTextField phoneField = new JTextField();
     private final JPasswordField passField = new JPasswordField();
     private final JButton loginBtn = Theme.primaryButton("Đăng nhập");
-    private final JButton lanBtn = Theme.softButton("🔍 LAN");
+    private final JButton lanBtn = Theme.softButton("Tìm LAN");
     private final JLabel status = new JLabel(" ");
     private int discoveredFilePort = loadSavedServer().isBlank() ? -1 : loadSavedFilePort();
 
     public LoginFrame() {
         super("ZaloLite - Đăng nhập");
         setDefaultCloseOperation(EXIT_ON_CLOSE);
-        setSize(420, 570);
+        setSize(900, 620);
+        setMinimumSize(new Dimension(860, 600));
         setLocationRelativeTo(null);
         setResizable(false);
 
-        JPanel root = new JPanel(new GridBagLayout());
-        root.setBackground(new Color(0xEBF3FF));
-
-        Theme.RoundedPanel card = new Theme.RoundedPanel(18, Color.WHITE, null, new Color(0xD6E4FF));
-        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBorder(BorderFactory.createEmptyBorder(28, 30, 26, 30));
-
-        Theme.RoundedPanel badge = new Theme.RoundedPanel(16, Theme.PRIMARY_RED);
-        badge.setLayout(new GridBagLayout());
-        badge.setPreferredSize(new Dimension(54, 54));
-        badge.setMaximumSize(new Dimension(54, 54));
-        badge.setAlignmentX(CENTER_ALIGNMENT);
-        JLabel badgeLetter = new JLabel("Z", SwingConstants.CENTER);
-        badgeLetter.setFont(Theme.uiFont(Font.BOLD, 30f));
-        badgeLetter.setForeground(Color.WHITE);
-        badge.add(badgeLetter);
-
-        JLabel logo = new JLabel("ZaloLite");
-        logo.setFont(Theme.uiFont(Font.BOLD, 28f));
-        logo.setForeground(Theme.PRIMARY_RED);
-        logo.setAlignmentX(CENTER_ALIGNMENT);
-
-        JLabel sub = new JLabel("Đăng nhập tài khoản để kết nối");
-        sub.setFont(Theme.uiFont(13f));
-        sub.setForeground(Theme.TEXT_MUTED);
-        sub.setAlignmentX(CENTER_ALIGNMENT);
-
-        phoneField.putClientProperty("JTextField.placeholderText", "Số điện thoại");
-        passField.putClientProperty("JTextField.placeholderText", "Mật khẩu");
-        serverField.putClientProperty("JTextField.placeholderText", "IP:port (vd 192.168.137.1:9000)");
-        serverField.setToolTipText("Địa chỉ máy chủ, ví dụ 192.168.137.1:9000 hoặc [::1]:9000");
-
-        JButton registerBtn = new JButton("Tạo tài khoản mới");
-        registerBtn.setFont(Theme.uiFont(Font.BOLD, 13f));
-        registerBtn.setBorderPainted(false);
-        registerBtn.setContentAreaFilled(false);
-        registerBtn.setForeground(Theme.PRIMARY_RED);
-        registerBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        status.setFont(Theme.uiFont(12f));
-        status.setForeground(Theme.DANGER_RED);
-
-        card.add(badge);
-        card.add(Box.createVerticalStrut(4));
-        card.add(logo);
-        card.add(Box.createVerticalStrut(4));
-        card.add(sub);
-        card.add(Box.createVerticalStrut(22));
-        JPanel serverRow = new JPanel(new BorderLayout(6, 0));
-        serverRow.setOpaque(false);
-        serverRow.add(serverField, BorderLayout.CENTER);
-        lanBtn.setToolTipText("Tự động tìm máy chủ ZaloLite trong mạng LAN (UDP Multicast)");
-        lanBtn.setPreferredSize(new Dimension(78, 40));
-        serverRow.add(lanBtn, BorderLayout.EAST);
-
-        for (JComponent c : new JComponent[]{phoneField, passField, serverRow, loginBtn}) {
-            c.setMaximumSize(new Dimension(Integer.MAX_VALUE, 40));
-            c.setAlignmentX(CENTER_ALIGNMENT);
-            card.add(c);
-            card.add(Box.createVerticalStrut(10));
-        }
-        JButton forgotBtn = new JButton("Quên mật khẩu?");
-        forgotBtn.setFont(Theme.uiFont(12.5f));
-        forgotBtn.setBorderPainted(false);
-        forgotBtn.setContentAreaFilled(false);
-        forgotBtn.setForeground(Theme.TEXT_MUTED);
-        forgotBtn.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-
-        JPanel linksRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 12, 0));
-        linksRow.setOpaque(false);
-        linksRow.add(registerBtn);
-        linksRow.add(forgotBtn);
-        linksRow.setAlignmentX(CENTER_ALIGNMENT);
-
-        status.setAlignmentX(CENTER_ALIGNMENT);
-        card.add(status);
-        card.add(Box.createVerticalStrut(4));
-        card.add(linksRow);
-        card.setPreferredSize(new Dimension(340, 474));
-
-        root.add(card);
+        JPanel root = new JPanel(new BorderLayout());
+        root.setBackground(Theme.APP_BG);
+        root.add(new BrandHero(), BorderLayout.WEST);
+        root.add(buildFormPanel(), BorderLayout.CENTER);
         setContentPane(root);
+        getRootPane().setDefaultButton(loginBtn);
 
-        // [UI -> GỬI] Gắn sự kiện nút Đăng nhập, phím Enter ở ô mật khẩu, nút dò server LAN và các hộp thoại phụ
+        // [UI -> GỬI] Gắn sự kiện nút Đăng nhập, nút dò server LAN và các hộp thoại phụ
         loginBtn.addActionListener(e -> doLogin());
         passField.addActionListener(e -> doLogin());
         lanBtn.addActionListener(e -> discoverLan(true));
-        registerBtn.addActionListener(e -> new RegisterDialog(this, serverField.getText()).setVisible(true));
-        forgotBtn.addActionListener(e -> new ForgotPasswordDialog(this, serverField.getText()).setVisible(true));
+        setupLinks();
 
         // Người dùng sửa tay host:port thì không dùng filePort cũ của lần dò trước.
         serverField.getDocument().addDocumentListener(new DocumentListener() {
@@ -149,6 +75,241 @@ public class LoginFrame extends JFrame {
         if (serverField.getText().isBlank()) {
             SwingUtilities.invokeLater(() -> discoverLan(false));
         }
+    }
+
+    /** Hero thương hiệu: gradient rose → violet, các vòng tròn trang trí và thông điệp ngắn. */
+    private static final class BrandHero extends JPanel {
+        BrandHero() {
+            setOpaque(true);
+            setPreferredSize(new Dimension(370, 0));
+            setLayout(new BoxLayout(this, BoxLayout.Y_AXIS));
+            setBorder(BorderFactory.createEmptyBorder(36, 38, 30, 34));
+
+            JPanel brandRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 0));
+            brandRow.setOpaque(false);
+            brandRow.setAlignmentX(LEFT_ALIGNMENT);
+
+            Theme.RoundedPanel mark = new Theme.RoundedPanel(13, Color.WHITE);
+            mark.setLayout(new GridBagLayout());
+            mark.setPreferredSize(new Dimension(42, 42));
+            mark.setMaximumSize(new Dimension(42, 42));
+            JLabel markLetter = new JLabel("Z", SwingConstants.CENTER);
+            markLetter.setFont(Theme.uiFont(Font.BOLD, 23f));
+            markLetter.setForeground(Theme.PRIMARY_RED);
+            mark.add(markLetter);
+
+            JLabel brandName = new JLabel("ZaloLite");
+            brandName.setFont(Theme.uiFont(Font.BOLD, 22f));
+            brandName.setForeground(Color.WHITE);
+            brandRow.add(mark);
+            brandRow.add(brandName);
+
+            JLabel kicker = new JLabel("NHẮN TIN TRONG MẠNG LAN");
+            kicker.setFont(Theme.uiFont(Font.BOLD, 10.5f));
+            kicker.setForeground(new Color(255, 255, 255, 190));
+            kicker.setAlignmentX(LEFT_ALIGNMENT);
+
+            JLabel headline = new JLabel("<html><div style='width:290px'>Kết nối nhanh.<br>Gần gũi hơn.</div></html>");
+            headline.setFont(Theme.uiFont(Font.BOLD, 31f));
+            headline.setForeground(Color.WHITE);
+            headline.setAlignmentX(LEFT_ALIGNMENT);
+
+            JLabel body = new JLabel("<html><div style='width:286px'>Nhắn tin, gọi thoại và chia sẻ ảnh/video"
+                    + " với bạn bè — trực tiếp trong LAN, không cần internet.</div></html>");
+            body.setFont(Theme.uiFont(13.5f));
+            body.setForeground(new Color(255, 255, 255, 215));
+            body.setAlignmentX(LEFT_ALIGNMENT);
+
+            JPanel features = new JPanel();
+            features.setOpaque(false);
+            features.setLayout(new BoxLayout(features, BoxLayout.Y_AXIS));
+            features.setAlignmentX(LEFT_ALIGNMENT);
+            features.add(featureRow("TLS", "Kết nối được mã hoá"));
+            features.add(Box.createVerticalStrut(10));
+            features.add(featureRow("P2P", "Chuyển tệp tốc độ cao"));
+            features.add(Box.createVerticalStrut(10));
+            features.add(featureRow("LAN", "Không phụ thuộc internet"));
+
+            JLabel footer = new JLabel("ZaloLite • Java Swing • TLS 1.3");
+            footer.setFont(Theme.uiFont(10.5f));
+            footer.setForeground(new Color(255, 255, 255, 155));
+            footer.setAlignmentX(LEFT_ALIGNMENT);
+
+            add(brandRow);
+            add(Box.createVerticalStrut(64));
+            add(kicker);
+            add(Box.createVerticalStrut(10));
+            add(headline);
+            add(Box.createVerticalStrut(12));
+            add(body);
+            add(Box.createVerticalStrut(26));
+            add(features);
+            add(Box.createVerticalGlue());
+            add(footer);
+        }
+
+        private static JPanel featureRow(String tag, String text) {
+            JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, 9, 0));
+            row.setOpaque(false);
+            row.setAlignmentX(LEFT_ALIGNMENT);
+            Theme.PillLabel pill = new Theme.PillLabel(tag, new Color(255, 255, 255, 38), Color.WHITE, 9.5f, false);
+            pill.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+            JLabel label = new JLabel(text);
+            label.setFont(Theme.uiFont(12f));
+            label.setForeground(new Color(255, 255, 255, 220));
+            row.add(pill);
+            row.add(label);
+            return row;
+        }
+
+        @Override
+        protected void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g.create();
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
+            g2.setPaint(new GradientPaint(0, 0, Theme.RAIL_TOP, w, h, Theme.RAIL_BOTTOM));
+            g2.fillRect(0, 0, w, h);
+
+            // Các vòng tròn trang trí rất nhẹ, không ảnh hưởng nội dung.
+            g2.setColor(new Color(255, 255, 255, 20));
+            g2.fill(new Ellipse2D.Float(w - 120, -80, 250, 250));
+            g2.setColor(new Color(255, 255, 255, 14));
+            g2.fill(new Ellipse2D.Float(-90, h - 190, 230, 230));
+            g2.setColor(new Color(255, 255, 255, 26));
+            g2.fill(new Ellipse2D.Float(w - 70, h - 54, 96, 96));
+            g2.dispose();
+        }
+    }
+
+    private JPanel buildFormPanel() {
+        JPanel right = new JPanel(new GridBagLayout());
+        right.setBackground(Theme.APP_BG);
+        right.setBorder(BorderFactory.createEmptyBorder(24, 28, 24, 44));
+
+        Theme.RoundedPanel card = new Theme.RoundedPanel(Theme.RADIUS_XL, Color.WHITE, null, Theme.BORDER_PINK);
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setBorder(BorderFactory.createEmptyBorder(28, 32, 26, 32));
+        card.setPreferredSize(new Dimension(370, 520));
+        card.setMaximumSize(new Dimension(370, 540));
+
+        JPanel titleRow = new JPanel(new BorderLayout(8, 0));
+        titleRow.setOpaque(false);
+        titleRow.setAlignmentX(LEFT_ALIGNMENT);
+        titleRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 34));
+        JLabel title = new JLabel("Đăng nhập");
+        title.setFont(Theme.uiFont(Font.BOLD, 24f));
+        title.setForeground(Theme.TEXT_DARK);
+        Theme.PillLabel tlsPill = new Theme.PillLabel("TLS", Theme.SUCCESS_SOFT, Theme.ONLINE_GREEN, 10f, false);
+        tlsPill.setToolTipText("Kết nối TLS tới máy chủ ZaloLite");
+        titleRow.add(title, BorderLayout.CENTER);
+        titleRow.add(tlsPill, BorderLayout.EAST);
+
+        JLabel sub = new JLabel("<html><div style='text-align:left'>Chào mừng trở lại! Đăng nhập để kết nối<br>"
+                + "tới máy chủ ZaloLite trong mạng LAN.</div></html>");
+        sub.setFont(Theme.uiFont(12.5f));
+        sub.setForeground(Theme.TEXT_MUTED);
+        sub.setAlignmentX(LEFT_ALIGNMENT);
+        sub.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
+
+        phoneField.putClientProperty("JTextField.placeholderText", "09xx xxx xxx");
+        phoneField.setToolTipText("Số điện thoại đã đăng ký");
+        Theme.styleInput(phoneField);
+
+        passField.putClientProperty("JTextField.placeholderText", "Mật khẩu");
+        passField.setToolTipText("Mật khẩu tài khoản");
+        Theme.stylePassword(passField);
+
+        serverField.putClientProperty("JTextField.placeholderText", "192.168.137.1:9000");
+        serverField.setToolTipText("Địa chỉ máy chủ, ví dụ 192.168.137.1:9000 hoặc [::1]:9000");
+        Theme.styleInput(serverField);
+
+        lanBtn.setToolTipText("Tự động tìm máy chủ ZaloLite trong mạng LAN (UDP Multicast)");
+        lanBtn.setPreferredSize(new Dimension(92, Theme.INPUT_HEIGHT));
+        lanBtn.setMinimumSize(new Dimension(92, Theme.INPUT_HEIGHT));
+        lanBtn.setMaximumSize(new Dimension(92, Theme.INPUT_HEIGHT));
+
+        JPanel serverRow = new JPanel(new BorderLayout(8, 0));
+        serverRow.setOpaque(false);
+        serverRow.setAlignmentX(LEFT_ALIGNMENT);
+        serverRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, Theme.INPUT_HEIGHT));
+        serverRow.add(serverField, BorderLayout.CENTER);
+        serverRow.add(lanBtn, BorderLayout.EAST);
+
+        status.setFont(Theme.uiFont(12f));
+        status.setForeground(Theme.DANGER_RED);
+        status.setAlignmentX(LEFT_ALIGNMENT);
+        status.setMinimumSize(new Dimension(0, 34));
+        status.setPreferredSize(new Dimension(0, 34));
+        status.setMaximumSize(new Dimension(Integer.MAX_VALUE, 48));
+        status.setVerticalAlignment(SwingConstants.TOP);
+
+        loginBtn.setAlignmentX(LEFT_ALIGNMENT);
+        loginBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 44));
+        loginBtn.setPreferredSize(new Dimension(0, 44));
+        loginBtn.setFont(Theme.uiFont(Font.BOLD, 13.5f));
+        loginBtn.setToolTipText("Đăng nhập bằng TLS (Enter)");
+
+        JLabel serverLabel = Theme.fieldLabel("Máy chủ");
+        serverLabel.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel phoneLabel = Theme.fieldLabel("Số điện thoại");
+        phoneLabel.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel passLabel = Theme.fieldLabel("Mật khẩu");
+        passLabel.setAlignmentX(LEFT_ALIGNMENT);
+
+        card.add(titleRow);
+        card.add(Box.createVerticalStrut(6));
+        card.add(sub);
+        card.add(Box.createVerticalStrut(20));
+
+        card.add(phoneLabel);
+        card.add(Box.createVerticalStrut(6));
+        card.add(phoneField);
+        card.add(Box.createVerticalStrut(14));
+
+        card.add(passLabel);
+        card.add(Box.createVerticalStrut(6));
+        card.add(passField);
+        card.add(Box.createVerticalStrut(14));
+
+        card.add(serverLabel);
+        card.add(Box.createVerticalStrut(6));
+        card.add(serverRow);
+        card.add(Box.createVerticalStrut(8));
+        card.add(status);
+        card.add(Box.createVerticalStrut(4));
+        card.add(loginBtn);
+        card.add(Box.createVerticalStrut(12));
+
+        JPanel linksRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 4, 0));
+        linksRow.setOpaque(false);
+        linksRow.setAlignmentX(LEFT_ALIGNMENT);
+        linksRow.setMaximumSize(new Dimension(Integer.MAX_VALUE, 26));
+        JButton registerBtn = Theme.linkButton("Tạo tài khoản mới");
+        JButton forgotBtn = new Theme.LinkButton("Quên mật khẩu?");
+        ((Theme.LinkButton) forgotBtn).setLinkColors(Theme.TEXT_MUTED, Theme.TEXT_DARK);
+        registerBtn.addActionListener(e -> new RegisterDialog(this, serverField.getText()).setVisible(true));
+        forgotBtn.addActionListener(e -> new ForgotPasswordDialog(this, serverField.getText()).setVisible(true));
+        linksRow.add(registerBtn);
+        linksRow.add(forgotBtn);
+        card.add(linksRow);
+
+        JLabel privacy = new JLabel("Dữ liệu được mã hoá TLS • Không gửi ra ngoài LAN");
+        privacy.setFont(Theme.uiFont(10.5f));
+        privacy.setForeground(Theme.TEXT_MUTED);
+        privacy.setHorizontalAlignment(SwingConstants.CENTER);
+        privacy.setAlignmentX(LEFT_ALIGNMENT);
+        privacy.setMaximumSize(new Dimension(Integer.MAX_VALUE, 16));
+        card.add(Box.createVerticalStrut(4));
+        card.add(privacy);
+
+        right.add(card);
+        return right;
+    }
+
+    private void setupLinks() {
+        // Các link đã được gắn action trong buildFormPanel(); giữ hook này để dễ mở rộng sau này.
     }
 
     private static String loadSavedServer() {
@@ -185,7 +346,7 @@ public class LoginFrame extends JFrame {
     /** Hiển thị trạng thái nhiều dòng, tự xuống hàng thay vì kéo rộng cửa sổ đăng nhập. */
     private void setStatus(String message, Color color) {
         status.setForeground(color);
-        status.setText("<html><div style='width:280px; text-align:center'>"
+        status.setText("<html><div style='width:292px; text-align:left'>"
                 + Theme.escapeHtml(message == null ? "" : message) + "</div></html>");
     }
 
@@ -203,15 +364,20 @@ public class LoginFrame extends JFrame {
                 found -> {
                     lanBtn.setEnabled(true);
                     if (found.isEmpty()) {
-                        setStatus("Không thấy máy chủ nào trong LAN", Theme.PRIMARY_RED_DARK);
+                        setStatus("Không thấy máy chủ nào trong LAN. Kiểm tra Wi-Fi/hotspot rồi thử lại.", Theme.PRIMARY_RED_DARK);
                         return;
                     }
                     LanDiscovery.DiscoveredServer chosen = found.get(0);
                     if (allowPicker && found.size() > 1) {
                         JComboBox<LanDiscovery.DiscoveredServer> combo =
                                 new JComboBox<>(found.toArray(new LanDiscovery.DiscoveredServer[0]));
+                        combo.setFont(Theme.uiFont(12.5f));
                         JPanel pickPanel = new JPanel(new BorderLayout(0, 8));
-                        pickPanel.add(new JLabel("Chọn máy chủ tìm thấy:"), BorderLayout.NORTH);
+                        pickPanel.setBackground(Theme.APP_BG);
+                        JLabel pickLabel = new JLabel("Chọn máy chủ tìm thấy:");
+                        pickLabel.setFont(Theme.uiFont(Font.BOLD, 12.5f));
+                        pickLabel.setForeground(Theme.TEXT_DARK);
+                        pickPanel.add(pickLabel, BorderLayout.NORTH);
                         pickPanel.add(combo, BorderLayout.CENTER);
                         int pick = JOptionPane.showOptionDialog(this, pickPanel, "Tìm máy chủ LAN",
                                 JOptionPane.DEFAULT_OPTION, JOptionPane.PLAIN_MESSAGE, null,
@@ -225,7 +391,7 @@ public class LoginFrame extends JFrame {
                     serverField.setText(chosen.host() + ":" + chosen.tcpPort());
                     discoveredFilePort = chosen.filePort();
                     setStatus(found.size() > 1 && !allowPicker
-                            ? "Tìm thấy " + found.size() + " máy chủ; bấm LAN để chọn"
+                            ? "Tìm thấy " + found.size() + " máy chủ; bấm Tìm LAN để chọn"
                             : "Đã tìm thấy: " + chosen.host() + ":" + chosen.tcpPort(),
                             Theme.ONLINE_GREEN);
                 },

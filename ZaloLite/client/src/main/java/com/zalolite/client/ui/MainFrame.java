@@ -13,6 +13,8 @@ import javax.swing.*;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
 import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.awt.event.WindowAdapter;
@@ -80,15 +82,14 @@ public class MainFrame extends JFrame {
         setMinimumSize(new Dimension(900, 580));
         setLocationRelativeTo(null);
 
-        // --- 1. Left Rail (62px, #0068FF chuẩn Zalo PC) ---
-        JPanel rail = new JPanel();
+        // --- 1. Left Rail (72px, gradient rose → violet) ---
+        JPanel rail = new Theme.GradientPanel(Theme.RAIL_TOP, Theme.RAIL_BOTTOM, true);
         rail.setLayout(new BoxLayout(rail, BoxLayout.Y_AXIS));
-        rail.setBackground(Theme.RAIL_BG);
-        rail.setPreferredSize(new Dimension(62, 0));
-        rail.setBorder(BorderFactory.createEmptyBorder(14, 7, 14, 7));
+        rail.setPreferredSize(new Dimension(72, 0));
+        rail.setBorder(BorderFactory.createEmptyBorder(14, 10, 14, 10));
 
         Theme.AvatarBadge myAvatar = new Theme.AvatarBadge(
-                me.name, 42, new Color(0x004BB8), true, true);
+                me.name, 44, Theme.PRIMARY_PURPLE, true, true);
         myAvatar.setAlignmentX(CENTER_ALIGNMENT);
         myAvatar.setToolTipText(me.name + " (" + me.phone + ") — Bấm để sửa hồ sơ / đổi mật khẩu");
         myAvatar.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
@@ -99,7 +100,7 @@ public class MainFrame extends JFrame {
                     me.name = updated.name;
                     me.email = updated.email;
                     setTitle("ZaloLite - " + me.name);
-                    myAvatar.setNameAndColor(me.name, new Color(0x004BB8), true, true);
+                    myAvatar.setNameAndColor(me.name, Theme.PRIMARY_PURPLE, true, true);
                     myAvatar.setToolTipText(me.name + " (" + me.phone + ") — Bấm để sửa hồ sơ / đổi mật khẩu");
                 }).setVisible(true);
             }
@@ -122,10 +123,11 @@ public class MainFrame extends JFrame {
         });
         logoutBtn.addActionListener(e -> doLogout());
 
-        Theme.PillLabel tlsPill = new Theme.PillLabel("TLS", Theme.ONLINE_GREEN, Color.WHITE, 9.5f, false);
+        Theme.PillLabel tlsPill = new Theme.PillLabel("TLS", new Color(255, 255, 255, 38), Color.WHITE, 9.5f, false);
         tlsPill.setToolTipText("Kết nối được mã hoá TLS");
         tlsPill.setAlignmentX(CENTER_ALIGNMENT);
-        tlsPill.setMaximumSize(new Dimension(44, 20));
+        tlsPill.setBorder(BorderFactory.createEmptyBorder(3, 9, 3, 9));
+        tlsPill.setMaximumSize(new Dimension(48, 22));
 
         rail.add(myAvatar);
         rail.add(Box.createVerticalStrut(18));
@@ -141,8 +143,8 @@ public class MainFrame extends JFrame {
         rail.add(Box.createVerticalStrut(10));
         rail.add(logoutBtn);
 
-        // --- 2. Middle Panel (308px, #FFFFFF chuẩn Zalo PC) ---
-        midPanel.setPreferredSize(new Dimension(308, 0));
+        // --- 2. Middle Panel (332px, trắng, viền mảnh) ---
+        midPanel.setPreferredSize(new Dimension(332, 0));
         midPanel.setBackground(Theme.SIDEBAR_BG);
         midPanel.setBorder(BorderFactory.createMatteBorder(0, 0, 0, 1, Theme.BORDER_PINK));
 
@@ -154,12 +156,12 @@ public class MainFrame extends JFrame {
         // --- 3. Right Panel (#FFF9FB) ---
         rightPanel.setBackground(Theme.CHAT_BG);
         toastLabel.setOpaque(true);
-        toastLabel.setBackground(Theme.ITEM_SELECTED);
-        toastLabel.setForeground(Theme.TEXT_DARK);
+        toastLabel.setBackground(Theme.PRIMARY_SOFT);
+        toastLabel.setForeground(Theme.PRIMARY_RED_DARK);
         toastLabel.setFont(Theme.emojiFont(Font.BOLD, 12.5f));
         toastLabel.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
-                BorderFactory.createEmptyBorder(6, 12, 6, 12)
+                BorderFactory.createEmptyBorder(8, 16, 8, 16)
         ));
         toastLabel.setVisible(false);
         toastTimer = new Timer(4000, e -> toastLabel.setVisible(false));
@@ -239,29 +241,20 @@ public class MainFrame extends JFrame {
         JPanel panel = new JPanel(new BorderLayout());
         panel.setBackground(Theme.SIDEBAR_BG);
 
-        JPanel header = new JPanel(new BorderLayout(0, 8));
+        JPanel header = new JPanel(new BorderLayout(0, 10));
         header.setBackground(Theme.SIDEBAR_BG);
         header.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
-                BorderFactory.createEmptyBorder(12, 12, 0, 12)
+                BorderFactory.createEmptyBorder(16, 16, 12, 16)
         ));
 
-        // Hàng tìm kiếm + 2 nút nhanh +Bạn / +Nhóm giống Zalo PC
-        JPanel searchRow = new JPanel(new BorderLayout(4, 0));
-        searchRow.setOpaque(false);
-        convFilterField.putClientProperty("JTextField.placeholderText", "Tìm kiếm...");
-        convFilterField.putClientProperty("JComponent.roundRect", true);
-        convFilterField.setBackground(Theme.SURFACE_SUBTLE);
-        convFilterField.setPreferredSize(new Dimension(0, 32));
-        convFilterField.getDocument().addDocumentListener(new DocumentListener() {
-            @Override
-            public void insertUpdate(DocumentEvent e) { renderConversations(); }
-            @Override
-            public void removeUpdate(DocumentEvent e) { renderConversations(); }
-            @Override
-            public void changedUpdate(DocumentEvent e) { renderConversations(); }
-        });
-        searchRow.add(convFilterField, BorderLayout.CENTER);
+        // Hàng tiêu đề + 2 nút nhanh +Bạn / +Nhóm giống Zalo PC
+        JPanel titleRow = new JPanel(new BorderLayout(8, 0));
+        titleRow.setOpaque(false);
+        JLabel title = new JLabel("Tin nhắn");
+        title.setFont(Theme.uiFont(Font.BOLD, 20f));
+        title.setForeground(Theme.TEXT_DARK);
+        titleRow.add(title, BorderLayout.CENTER);
 
         JPanel quickBtns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 2, 0));
         quickBtns.setOpaque(false);
@@ -271,11 +264,24 @@ public class MainFrame extends JFrame {
         addGroupBtn.addActionListener(e -> openGroupCreate());
         quickBtns.add(addFriendBtn);
         quickBtns.add(addGroupBtn);
-        searchRow.add(quickBtns, BorderLayout.EAST);
-        header.add(searchRow, BorderLayout.NORTH);
+        titleRow.add(quickBtns, BorderLayout.EAST);
+        header.add(titleRow, BorderLayout.NORTH);
 
-        // Thanh tab lọc Tất cả | Chưa đọc
-        JPanel filterTabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 12, 0));
+        convFilterField.putClientProperty("JTextField.placeholderText", "Tìm kiếm hội thoại...");
+        Theme.styleSearch(convFilterField);
+        convFilterField.setToolTipText("Tìm theo tên hoặc nội dung tin nhắn gần nhất");
+        convFilterField.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) { renderConversations(); }
+            @Override
+            public void removeUpdate(DocumentEvent e) { renderConversations(); }
+            @Override
+            public void changedUpdate(DocumentEvent e) { renderConversations(); }
+        });
+        header.add(convFilterField, BorderLayout.CENTER);
+
+        // Thanh tab lọc dạng pill: Tất cả | Chưa đọc
+        JPanel filterTabs = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
         filterTabs.setOpaque(false);
         tabAllBtn = buildFilterTab("Tất cả", true);
         tabUnreadBtn = buildFilterTab("Chưa đọc", false);
@@ -287,7 +293,7 @@ public class MainFrame extends JFrame {
 
         convListBox.setLayout(new BoxLayout(convListBox, BoxLayout.Y_AXIS));
         convListBox.setBackground(Theme.SIDEBAR_BG);
-        convListBox.setBorder(BorderFactory.createEmptyBorder(6, 6, 8, 6));
+        convListBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 10, 8));
 
         JScrollPane scroll = new JScrollPane(convListBox);
         scroll.setBorder(null);
@@ -300,30 +306,18 @@ public class MainFrame extends JFrame {
     }
 
     private JButton sidebarIconBtn(String text, String tooltip) {
-        JButton b = new JButton(text);
-        b.setFont(Theme.emojiFont(Font.BOLD, 12.5f));
-        b.setForeground(Theme.TEXT_DARK);
-        b.setToolTipText(tooltip);
-        b.setFocusPainted(false);
-        b.setBorderPainted(false);
-        b.setContentAreaFilled(false);
-        b.setMargin(new Insets(2, 5, 2, 5));
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        Theme.IconButton b = new Theme.IconButton(text, tooltip);
+        b.setFont(Theme.emojiFont(14.5f));
+        b.setForeground(Theme.TEXT_MUTED);
+        Dimension d = new Dimension(32, 32);
+        b.setPreferredSize(d);
+        b.setMinimumSize(d);
+        b.setMaximumSize(d);
         return b;
     }
 
     private JButton buildFilterTab(String label, boolean active) {
-        JButton b = new JButton(label);
-        b.setFont(Theme.uiFont(active ? Font.BOLD : Font.PLAIN, 12.5f));
-        b.setForeground(active ? Theme.PRIMARY_RED : Theme.TEXT_MUTED);
-        b.setFocusPainted(false);
-        b.setContentAreaFilled(false);
-        b.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 2, 0, active ? Theme.PRIMARY_RED : new Color(0, 0, 0, 0)),
-                BorderFactory.createEmptyBorder(4, 2, 6, 2)
-        ));
-        return b;
+        return new Theme.FilterPill(label, active);
     }
 
     private void setUnreadFilter(boolean onlyUnread) {
@@ -334,13 +328,9 @@ public class MainFrame extends JFrame {
     }
 
     private void updateTabStyle(JButton b, boolean active) {
-        if (b == null) return;
-        b.setFont(Theme.uiFont(active ? Font.BOLD : Font.PLAIN, 12.5f));
-        b.setForeground(active ? Theme.PRIMARY_RED : Theme.TEXT_MUTED);
-        b.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createMatteBorder(0, 0, 2, 0, active ? Theme.PRIMARY_RED : new Color(0, 0, 0, 0)),
-                BorderFactory.createEmptyBorder(4, 2, 6, 2)
-        ));
+        if (b instanceof Theme.FilterPill pill) {
+            pill.setActive(active);
+        }
     }
 
     private void switchTab(String tab) {
@@ -362,35 +352,59 @@ public class MainFrame extends JFrame {
         JPanel wrap = new JPanel(new GridBagLayout());
         wrap.setBackground(Theme.CHAT_BG);
 
-        Theme.RoundedPanel card = new Theme.RoundedPanel(22, Color.WHITE, null, Theme.BORDER_PINK);
+        Theme.RoundedPanel card = new Theme.RoundedPanel(Theme.RADIUS_XL, Color.WHITE, null, Theme.BORDER_PINK);
         card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
-        card.setBorder(BorderFactory.createEmptyBorder(30, 38, 30, 38));
+        card.setBorder(BorderFactory.createEmptyBorder(34, 40, 32, 40));
+        card.setPreferredSize(new Dimension(560, 390));
 
-        Theme.RoundedPanel logoBadge = new Theme.RoundedPanel(18, Theme.PRIMARY_RED);
+        Theme.RoundedPanel logoBadge = new Theme.RoundedPanel(20, Theme.BRAND_START, Theme.BRAND_END, null);
         logoBadge.setLayout(new GridBagLayout());
-        logoBadge.setPreferredSize(new Dimension(64, 64));
-        logoBadge.setMaximumSize(new Dimension(64, 64));
+        logoBadge.setPreferredSize(new Dimension(68, 68));
+        logoBadge.setMaximumSize(new Dimension(68, 68));
         logoBadge.setAlignmentX(CENTER_ALIGNMENT);
         JLabel icon = new JLabel("Z", SwingConstants.CENTER);
         icon.setFont(Theme.uiFont(Font.BOLD, 34f));
         icon.setForeground(Color.WHITE);
         logoBadge.add(icon);
 
-        JLabel title = new JLabel("Chào mừng đến với ZaloLite PC!");
-        title.setFont(Theme.uiFont(Font.BOLD, 20f));
+        JLabel title = new JLabel("Chào mừng đến với ZaloLite!");
+        title.setFont(Theme.uiFont(Font.BOLD, 24f));
         title.setForeground(Theme.TEXT_DARK);
         title.setAlignmentX(CENTER_ALIGNMENT);
 
-        JLabel sub = new JLabel("Xin chào " + Theme.escapeHtml(me.name) + " — chọn một hội thoại hoặc tìm bạn bè để bắt đầu.");
+        JLabel sub = new JLabel("<html><div style='text-align:center'>Xin chào <b>"
+                + Theme.escapeHtml(me.name) + "</b>.<br>Chọn một hội thoại ở cột bên trái,"
+                + " hoặc bắt đầu trò chuyện mới với bạn bè.</div></html>");
         sub.setFont(Theme.uiFont(13f));
         sub.setForeground(Theme.TEXT_MUTED);
         sub.setAlignmentX(CENTER_ALIGNMENT);
 
+        JPanel chips = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        chips.setOpaque(false);
+        chips.setAlignmentX(CENTER_ALIGNMENT);
+        chips.add(new Theme.PillLabel("TLS bảo mật", Theme.SUCCESS_SOFT, Theme.ONLINE_GREEN, 10.5f, false));
+        chips.add(new Theme.PillLabel("⚡ P2P", Theme.PURPLE_SOFT, Theme.PRIMARY_PURPLE, 10.5f, true));
+        chips.add(new Theme.PillLabel("LAN", Theme.PRIMARY_SOFT, Theme.PRIMARY_RED, 10.5f, false));
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.CENTER, 8, 0));
+        actions.setOpaque(false);
+        actions.setAlignmentX(CENTER_ALIGNMENT);
+        JButton friendsBtn = Theme.softButton("Mở danh sách bạn bè");
+        friendsBtn.addActionListener(e -> switchTab(TAB_FRIENDS));
+        JButton groupBtn = Theme.primaryButton("Tạo nhóm mới");
+        groupBtn.addActionListener(e -> openGroupCreate());
+        actions.add(friendsBtn);
+        actions.add(groupBtn);
+
         card.add(logoBadge);
-        card.add(Box.createVerticalStrut(12));
+        card.add(Box.createVerticalStrut(14));
         card.add(title);
-        card.add(Box.createVerticalStrut(6));
+        card.add(Box.createVerticalStrut(7));
         card.add(sub);
+        card.add(Box.createVerticalStrut(16));
+        card.add(chips);
+        card.add(Box.createVerticalStrut(22));
+        card.add(actions);
         wrap.add(card);
 
         rightContent.add(wrap, BorderLayout.CENTER);
@@ -467,27 +481,49 @@ public class MainFrame extends JFrame {
         boolean selected = activeChat != null && activeChat.getConvId() == c.id;
         Color baseBg = selected ? Theme.ITEM_SELECTED : Theme.SIDEBAR_BG;
 
-        Theme.RoundedPanel row = new Theme.RoundedPanel(12, baseBg);
+        Theme.FocusableRoundedPanel row = new Theme.FocusableRoundedPanel(Theme.RADIUS_MD, baseBg, null);
         row.setLayout(new BorderLayout(10, 0));
-        row.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
+        row.setBorder(BorderFactory.createEmptyBorder(9, 12, 9, 10));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 70));
         row.setAlignmentX(LEFT_ALIGNMENT);
         row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+        row.setAccent(selected ? Theme.PRIMARY_RED : null);
+        String fullName = c.name == null ? "" : c.name;
+        // Tên Cloud có sẵn emoji ☁️; hiển thị bằng icon màu để không bị glyph đen lệch tông.
+        String displayName = c.isCloud ? fullName.replaceFirst("^\\s*\\u2601\\uFE0F?\\s*", "") : fullName;
+        if (displayName.isBlank()) displayName = fullName;
+        row.setToolTipText(fullName);
+        row.getAccessibleContext().setAccessibleName("Hội thoại " + fullName);
 
         Theme.AvatarBadge av = new Theme.AvatarBadge(
-                c.name, 42, Theme.avatarColor(c.isGroup ? c.id : c.peerId, c.isGroup),
+                c.name, 44, Theme.avatarColor(c.isGroup ? c.id : c.peerId, c.isGroup),
                 !c.isGroup, c.peerOnline);
         row.add(av, BorderLayout.WEST);
 
-        JPanel center = new JPanel(new GridLayout(2, 1, 0, 2));
+        JPanel center = new JPanel(new GridLayout(2, 1, 0, 3));
         center.setOpaque(false);
 
         JPanel topLine = new JPanel(new BorderLayout(4, 0));
         topLine.setOpaque(false);
-        String nameText = (c.pinned ? "📌 " : "") + (c.name == null ? "" : Theme.escapeHtml(c.name));
-        JLabel nameLbl = new JLabel(nameText);
-        nameLbl.setFont(Theme.emojiFont(Font.BOLD, 13f));
+        JLabel nameLbl = new JLabel(Theme.escapeHtml(Theme.truncate(displayName, 22)));
+        nameLbl.setFont(Theme.emojiFont(Font.BOLD, 13.5f));
         nameLbl.setForeground(Theme.TEXT_DARK);
+        nameLbl.setToolTipText(fullName);
+        if (c.isCloud) {
+            ImageIcon cloudIcon = EmojiAssets.icon("☁️", 14);
+            if (cloudIcon != null) {
+                nameLbl.setIcon(cloudIcon);
+                nameLbl.setIconTextGap(4);
+            }
+        }
+        // Cloud của tôi luôn được ghim sẵn: không cần lặp lại biểu tượng ghim trên mọi hàng.
+        if (c.pinned && !c.isCloud) {
+            ImageIcon pinIcon = EmojiAssets.icon("📌", 13);
+            if (pinIcon != null) {
+                nameLbl.setIcon(pinIcon);
+                nameLbl.setIconTextGap(4);
+            }
+        }
         JLabel timeLbl = new JLabel(Theme.formatShortTime(c.lastTime));
         timeLbl.setFont(Theme.uiFont(10.5f));
         timeLbl.setForeground(Theme.TEXT_MUTED);
@@ -498,18 +534,19 @@ public class MainFrame extends JFrame {
         bottomLine.setOpaque(false);
         String draft = selected ? null : drafts.get(c.id);
         boolean hasDraft = draft != null && !draft.isBlank();
-        String preview = hasDraft
+        String fullPreview = hasDraft
                 ? "[Nháp] " + draft
                 : ((c.lastMessage == null || c.lastMessage.isBlank()) ? "Bắt đầu trò chuyện" : c.lastMessage);
-        JLabel previewLbl = new JLabel(Theme.escapeHtml(preview));
+        JLabel previewLbl = new JLabel(Theme.escapeHtml(Theme.truncate(fullPreview, 32)));
         previewLbl.setFont(Theme.emojiFont((c.unreadCount > 0 || hasDraft) ? Font.BOLD : Font.PLAIN, 12f));
         previewLbl.setForeground(hasDraft ? Theme.DANGER_RED : (c.unreadCount > 0 ? Theme.TEXT_DARK : Theme.TEXT_MUTED));
+        previewLbl.setToolTipText(fullPreview);
         bottomLine.add(previewLbl, BorderLayout.CENTER);
 
         if (c.unreadCount > 0) {
             String badgeTxt = c.unreadCount > 99 ? "99+" : String.valueOf(c.unreadCount);
-            Theme.PillLabel badge = new Theme.PillLabel(badgeTxt, Theme.DANGER_RED, Color.WHITE, 10.5f, false);
-            badge.setBorder(BorderFactory.createEmptyBorder(1, 6, 1, 6));
+            Theme.PillLabel badge = new Theme.PillLabel(badgeTxt, Theme.PRIMARY_RED, Color.WHITE, 10.5f, false);
+            badge.setBorder(BorderFactory.createEmptyBorder(1, 7, 1, 7));
             bottomLine.add(badge, BorderLayout.EAST);
         }
 
@@ -543,6 +580,13 @@ public class MainFrame extends JFrame {
             @Override
             public void mouseReleased(MouseEvent e) {
                 if (e.isPopupTrigger()) showConvMenu(e, c);
+            }
+        });
+        row.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "open-conv");
+        row.getActionMap().put("open-conv", new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                openConversation(c);
             }
         });
         return row;
@@ -947,7 +991,7 @@ public class MainFrame extends JFrame {
         loadConversations();
     }
 
-    /** Nút điều hướng trên thanh rail tím mận, có hỗ trợ chấm badge đỏ dâu. */
+    /** Nút điều hướng trên thanh rail gradient, có badge chưa đọc và focus ring trắng. */
     private static class RailButton extends JButton {
         private boolean selected;
         private boolean hovered;
@@ -956,14 +1000,15 @@ public class MainFrame extends JFrame {
         RailButton(String emoji, String tooltip) {
             super(emoji);
             setToolTipText(tooltip);
-            setFont(Theme.emojiFont(20f));
+            getAccessibleContext().setAccessibleName(tooltip);
+            setFont(Theme.emojiFont(19f));
             setForeground(Color.WHITE);
             setFocusPainted(false);
             setBorderPainted(false);
             setContentAreaFilled(false);
             setOpaque(false);
             setAlignmentX(CENTER_ALIGNMENT);
-            Dimension d = new Dimension(44, 44);
+            Dimension d = new Dimension(46, 46);
             setPreferredSize(d);
             setMinimumSize(d);
             setMaximumSize(d);
@@ -998,12 +1043,21 @@ public class MainFrame extends JFrame {
         protected void paintComponent(Graphics g) {
             Graphics2D g2 = (Graphics2D) g.create();
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+            int w = getWidth();
+            int h = getHeight();
             if (selected) {
                 g2.setColor(Theme.RAIL_ACTIVE);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                g2.fillRoundRect(0, 0, w, h, 14, 14);
+                g2.setColor(Color.WHITE);
+                g2.fillRoundRect(0, 12, 3, h - 24, 3, 3);
             } else if (hovered) {
                 g2.setColor(Theme.RAIL_HOVER);
-                g2.fillRoundRect(0, 0, getWidth(), getHeight(), 14, 14);
+                g2.fillRoundRect(0, 0, w, h, 14, 14);
+            }
+            if (hasFocus()) {
+                g2.setStroke(new BasicStroke(2f));
+                g2.setColor(new Color(255, 255, 255, 220));
+                g2.drawRoundRect(2, 2, w - 5, h - 5, 14, 14);
             }
             g2.dispose();
             super.paintComponent(g);
@@ -1014,13 +1068,13 @@ public class MainFrame extends JFrame {
                 String txt = badgeCount > 9 ? "9+" : String.valueOf(badgeCount);
                 g3.setFont(Theme.uiFont(Font.BOLD, 9.5f));
                 FontMetrics fm = g3.getFontMetrics();
-                int bw = Math.max(16, fm.stringWidth(txt) + 8);
-                int bh = 16;
-                int bx = getWidth() - bw - 1;
+                int bw = Math.max(17, fm.stringWidth(txt) + 8);
+                int bh = 17;
+                int bx = w - bw - 1;
                 int by = 1;
-                g3.setColor(Theme.DANGER_RED);
-                g3.fillRoundRect(bx, by, bw, bh, bh, bh);
                 g3.setColor(Color.WHITE);
+                g3.fillRoundRect(bx, by, bw, bh, bh, bh);
+                g3.setColor(Theme.PRIMARY_RED);
                 g3.drawString(txt, bx + (bw - fm.stringWidth(txt)) / 2, by + fm.getAscent() + 1);
                 g3.dispose();
             }

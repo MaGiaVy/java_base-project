@@ -7,6 +7,8 @@ import javax.swing.text.Element;
 import javax.swing.text.StyleConstants;
 import javax.swing.text.StyledDocument;
 import java.awt.*;
+import java.util.Arrays;
+import java.util.HashSet;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -14,7 +16,17 @@ class EmojiAssetsTest {
 
     @Test
     void allPickerAndReactionEmojisLoadAsColorIcons() {
-        assertEquals(36, EmojiAssets.PICKER_EMOJIS.length);
+        assertEquals(4, EmojiAssets.PICKER_CATEGORIES.length);
+        assertEquals(EmojiAssets.PICKER_CATEGORIES.length, EmojiAssets.PICKER_CATEGORY_NAMES.length);
+        for (String[] category : EmojiAssets.PICKER_CATEGORIES) {
+            assertEquals(36, category.length);
+            for (String em : category) {
+                assertValidIcon(em, 20);
+            }
+        }
+        assertEquals(144, EmojiAssets.PICKER_EMOJIS.length);
+        assertEquals(144, new HashSet<>(Arrays.asList(EmojiAssets.PICKER_EMOJIS)).size(),
+                "Danh sách emoji không được trùng");
         assertEquals(6, EmojiAssets.REACTION_EMOJIS.length);
 
         for (String em : EmojiAssets.PICKER_EMOJIS) {

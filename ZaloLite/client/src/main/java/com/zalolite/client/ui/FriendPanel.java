@@ -8,6 +8,8 @@ import com.zalolite.common.User;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.ActionEvent;
+import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
@@ -55,23 +57,45 @@ public class FriendPanel extends JPanel {
         setBackground(Theme.SIDEBAR_BG);
 
         // Header + ô tìm kiếm người dùng
-        JPanel top = new JPanel(new BorderLayout(0, 8));
+        JPanel top = new JPanel(new BorderLayout(0, 10));
         top.setBackground(Theme.SIDEBAR_BG);
         top.setBorder(BorderFactory.createCompoundBorder(
                 BorderFactory.createMatteBorder(0, 0, 1, 0, Theme.BORDER_PINK),
-                BorderFactory.createEmptyBorder(12, 12, 10, 12)
+                BorderFactory.createEmptyBorder(16, 16, 14, 16)
         ));
 
+        JPanel titleRow = new JPanel(new BorderLayout(8, 0));
+        titleRow.setOpaque(false);
         JLabel title = new JLabel("Bạn bè");
-        title.setFont(Theme.uiFont(Font.BOLD, 17f));
+        title.setFont(Theme.uiFont(Font.BOLD, 20f));
         title.setForeground(Theme.TEXT_DARK);
-        top.add(title, BorderLayout.NORTH);
+        Theme.PillLabel lanPill = new Theme.PillLabel("LAN", Theme.PRIMARY_SOFT, Theme.PRIMARY_RED, 10f, false);
+        lanPill.setToolTipText("Tìm và kết bạn với người dùng trong cùng mạng LAN");
+        titleRow.add(title, BorderLayout.CENTER);
+        titleRow.add(lanPill, BorderLayout.EAST);
 
-        JPanel searchRow = new JPanel(new BorderLayout(6, 0));
+        JLabel subtitle = new JLabel("Tìm số điện thoại để gửi lời mời kết bạn");
+        subtitle.setFont(Theme.uiFont(11.5f));
+        subtitle.setForeground(Theme.TEXT_MUTED);
+        JPanel titleBox = new JPanel();
+        titleBox.setOpaque(false);
+        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
+        titleBox.add(titleRow);
+        titleBox.add(Box.createVerticalStrut(2));
+        subtitle.setAlignmentX(LEFT_ALIGNMENT);
+        titleBox.add(subtitle);
+        top.add(titleBox, BorderLayout.NORTH);
+
+        JPanel searchRow = new JPanel(new BorderLayout(8, 0));
         searchRow.setOpaque(false);
-        searchField.putClientProperty("JTextField.placeholderText", "Tìm SĐT hoặc tên để kết bạn...");
+        searchField.putClientProperty("JTextField.placeholderText", "Tìm SĐT hoặc tên...");
+        searchField.setToolTipText("Nhập số điện thoại hoặc tên người dùng cần tìm");
+        Theme.styleSearch(searchField);
         JButton searchBtn = Theme.primaryButton("Tìm");
-        searchBtn.setPreferredSize(new Dimension(56, 32));
+        searchBtn.setFont(Theme.uiFont(Font.BOLD, 12.5f));
+        searchBtn.setPreferredSize(new Dimension(64, 38));
+        searchBtn.setMinimumSize(new Dimension(64, 38));
+        searchBtn.setMaximumSize(new Dimension(64, 38));
         searchRow.add(searchField, BorderLayout.CENTER);
         searchRow.add(searchBtn, BorderLayout.EAST);
         top.add(searchRow, BorderLayout.SOUTH);
@@ -79,7 +103,7 @@ public class FriendPanel extends JPanel {
 
         contentBox.setLayout(new BoxLayout(contentBox, BoxLayout.Y_AXIS));
         contentBox.setBackground(Theme.SIDEBAR_BG);
-        contentBox.setBorder(BorderFactory.createEmptyBorder(8, 8, 12, 8));
+        contentBox.setBorder(BorderFactory.createEmptyBorder(10, 10, 16, 10));
 
         initSection(searchSection);
         initSection(incomingSection);
@@ -164,21 +188,23 @@ public class FriendPanel extends JPanel {
                 res -> {
                     searchSection.removeAll();
                     if (!res.isOk()) {
-                        searchSection.add(sectionHeader("Kết quả tìm kiếm"));
-                        searchSection.add(mutedLabel(res.str("error")));
+                        searchSection.add(sectionHeader("Kết quả tìm kiếm", 0, Theme.DANGER_RED));
+                        searchSection.add(Theme.emptyState("⚠️", "Không tìm được",
+                                res.str("error") == null ? "Thử lại sau." : res.str("error")));
                     } else {
                         List<User> found = res.getList("users", User.class);
-                        searchSection.add(sectionHeader("Kết quả tìm kiếm (" + found.size() + ")"));
+                        searchSection.add(sectionHeader("Kết quả tìm kiếm", found.size(), Theme.PRIMARY_RED));
                         if (found.isEmpty()) {
-                            searchSection.add(mutedLabel("Không tìm thấy người dùng nào."));
+                            searchSection.add(Theme.emptyState("🔎", "Không tìm thấy ai",
+                                    "Kiểm tra lại số điện thoại hoặc tên người dùng."));
                         } else {
                             for (User u : found) {
                                 if (u.id == me.id) continue;
                                 searchSection.add(buildSearchRow(u));
-                                searchSection.add(Box.createVerticalStrut(4));
+                                searchSection.add(Box.createVerticalStrut(6));
                             }
                         }
-                        searchSection.add(Box.createVerticalStrut(8));
+                        searchSection.add(Box.createVerticalStrut(10));
                     }
                     searchSection.revalidate();
                     searchSection.repaint();
@@ -188,24 +214,31 @@ public class FriendPanel extends JPanel {
     }
 
     private JPanel buildSearchRow(User u) {
-        Theme.RoundedPanel row = new Theme.RoundedPanel(12, Color.WHITE, null, Theme.BORDER_PINK);
-        row.setLayout(new BorderLayout(8, 0));
-        row.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+        Theme.FocusableRoundedPanel row = new Theme.FocusableRoundedPanel(
+                Theme.RADIUS_MD, Color.WHITE, Theme.BORDER_PINK);
+        row.setLayout(new BorderLayout(9, 0));
+        row.setBorder(BorderFactory.createEmptyBorder(9, 10, 9, 10));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
         row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setToolTipText(u.name + (u.phone == null ? "" : " • " + u.phone));
 
-        row.add(new Theme.AvatarBadge(u.name, 34, Theme.avatarColor(u.id, false), true, u.online), BorderLayout.WEST);
+        row.add(new Theme.AvatarBadge(u.name, 38, Theme.avatarColor(u.id, false), true, u.online), BorderLayout.WEST);
         row.add(userInfoPanel(u), BorderLayout.CENTER);
 
         if (friendIds.contains(u.id)) {
             JButton chatBtn = Theme.softButton("Nhắn tin");
+            chatBtn.setFont(Theme.uiFont(Font.BOLD, 11.5f));
+            chatBtn.setPreferredSize(new Dimension(82, 32));
             chatBtn.addActionListener(e -> openDirectChat(u));
             row.add(chatBtn, BorderLayout.EAST);
         } else if (outgoingIds.contains(u.id)) {
-            row.add(new Theme.PillLabel("Đã gửi", Theme.BUBBLE_OTHER, Theme.TEXT_MUTED, 11f, false), BorderLayout.EAST);
+            Theme.PillLabel sent = new Theme.PillLabel("Đã gửi", Theme.SURFACE_ALT, Theme.TEXT_MUTED, 11f, false);
+            sent.setBorder(BorderFactory.createEmptyBorder(5, 9, 5, 9));
+            row.add(sent, BorderLayout.EAST);
         } else {
             JButton addBtn = Theme.primaryButton("Kết bạn");
             addBtn.setFont(Theme.uiFont(Font.BOLD, 11.5f));
+            addBtn.setPreferredSize(new Dimension(82, 32));
             // [UI -> GỬI] Bấm "Kết bạn": gửi gói FRIEND_REQUEST tới targetId qua TLS (:9000)
             addBtn.addActionListener(e -> {
                 addBtn.setEnabled(false);
@@ -229,31 +262,46 @@ public class FriendPanel extends JPanel {
             });
             row.add(addBtn, BorderLayout.EAST);
         }
+
+        row.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseEntered(MouseEvent e) {
+                row.setFill(Theme.ITEM_HOVER);
+            }
+
+            @Override
+            public void mouseExited(MouseEvent e) {
+                row.setFill(Color.WHITE);
+            }
+        });
         return row;
     }
 
     private void renderIncoming() {
         incomingSection.removeAll();
         if (!incoming.isEmpty()) {
-            incomingSection.add(sectionHeader("Lời mời kết bạn (" + incoming.size() + ")"));
+            incomingSection.add(sectionHeader("Lời mời kết bạn", incoming.size(), Theme.PRIMARY_RED));
             for (User u : incoming) {
-                Theme.RoundedPanel card = new Theme.RoundedPanel(12, Color.WHITE, null, Theme.BORDER_PINK);
-                card.setLayout(new BorderLayout(6, 6));
-                card.setBorder(BorderFactory.createEmptyBorder(8, 8, 8, 8));
-                card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 84));
+                Theme.RoundedPanel card = new Theme.RoundedPanel(
+                        Theme.RADIUS_LG, Color.WHITE, null, Theme.BORDER_PINK);
+                card.setLayout(new BorderLayout(8, 10));
+                card.setBorder(BorderFactory.createEmptyBorder(12, 12, 12, 12));
+                card.setMaximumSize(new Dimension(Integer.MAX_VALUE, 112));
                 card.setAlignmentX(LEFT_ALIGNMENT);
 
-                JPanel top = new JPanel(new BorderLayout(8, 0));
+                JPanel top = new JPanel(new BorderLayout(9, 0));
                 top.setOpaque(false);
-                top.add(new Theme.AvatarBadge(u.name, 32, Theme.avatarColor(u.id, false), false, false), BorderLayout.WEST);
+                top.add(new Theme.AvatarBadge(u.name, 38, Theme.avatarColor(u.id, false), false, false), BorderLayout.WEST);
                 top.add(userInfoPanel(u), BorderLayout.CENTER);
 
-                JPanel btns = new JPanel(new GridLayout(1, 2, 6, 0));
+                JPanel btns = new JPanel(new GridLayout(1, 2, 8, 0));
                 btns.setOpaque(false);
                 JButton accept = Theme.primaryButton("Chấp nhận");
                 accept.setFont(Theme.uiFont(Font.BOLD, 11.5f));
+                accept.setPreferredSize(new Dimension(0, 34));
                 JButton reject = Theme.softButton("Từ chối");
                 reject.setFont(Theme.uiFont(Font.BOLD, 11.5f));
+                reject.setPreferredSize(new Dimension(0, 34));
 
                 accept.addActionListener(e -> handleInvite(PacketType.FRIEND_ACCEPT, u.id));
                 reject.addActionListener(e -> handleInvite(PacketType.FRIEND_REJECT, u.id));
@@ -263,7 +311,7 @@ public class FriendPanel extends JPanel {
                 card.add(top, BorderLayout.NORTH);
                 card.add(btns, BorderLayout.SOUTH);
                 incomingSection.add(card);
-                incomingSection.add(Box.createVerticalStrut(6));
+                incomingSection.add(Box.createVerticalStrut(8));
             }
             incomingSection.add(Box.createVerticalStrut(6));
         }
@@ -289,20 +337,29 @@ public class FriendPanel extends JPanel {
 
     private void renderFriends() {
         friendsSection.removeAll();
-        friendsSection.add(sectionHeader("Bạn bè (" + friends.size() + ")"));
+        friendsSection.add(sectionHeader("Bạn bè", friends.size(), Theme.PRIMARY_PURPLE));
         if (friends.isEmpty()) {
-            friendsSection.add(mutedLabel("Chưa có bạn bè. Hãy tìm SĐT ở trên để kết bạn!"));
+            friendsSection.add(Theme.emptyState("👥", "Chưa có bạn bè",
+                    "Tìm số điện thoại ở trên và gửi lời mời để bắt đầu trò chuyện."));
         } else {
             for (User u : friends) {
-                Theme.RoundedPanel row = new Theme.RoundedPanel(12, Color.WHITE, null, Theme.BORDER_PINK);
+                Theme.FocusableRoundedPanel row = new Theme.FocusableRoundedPanel(
+                        Theme.RADIUS_MD, Color.WHITE, null);
                 row.setLayout(new BorderLayout(10, 0));
-                row.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
-                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 56));
+                row.setBorder(BorderFactory.createEmptyBorder(9, 10, 9, 10));
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 64));
                 row.setAlignmentX(LEFT_ALIGNMENT);
                 row.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
+                row.setToolTipText((u.online ? "Đang hoạt động • " : "Ngoại tuyến • ")
+                        + (u.phone == null ? u.name : u.phone));
+                row.getAccessibleContext().setAccessibleName("Bạn bè " + u.name);
 
-                row.add(new Theme.AvatarBadge(u.name, 36, Theme.avatarColor(u.id, false), true, u.online), BorderLayout.WEST);
+                row.add(new Theme.AvatarBadge(u.name, 40, Theme.avatarColor(u.id, false), true, u.online), BorderLayout.WEST);
                 row.add(userInfoPanel(u), BorderLayout.CENTER);
+                JLabel chevron = new JLabel("›");
+                chevron.setFont(Theme.uiFont(Font.PLAIN, 20f));
+                chevron.setForeground(Theme.TEXT_MUTED);
+                row.add(chevron, BorderLayout.EAST);
 
                 row.addMouseListener(new MouseAdapter() {
                     @Override
@@ -332,8 +389,15 @@ public class FriendPanel extends JPanel {
                         if (e.isPopupTrigger()) showFriendMenu(e, u);
                     }
                 });
+                row.getInputMap(JComponent.WHEN_FOCUSED).put(KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0), "open-chat");
+                row.getActionMap().put("open-chat", new AbstractAction() {
+                    @Override
+                    public void actionPerformed(ActionEvent e) {
+                        openDirectChat(u);
+                    }
+                });
                 friendsSection.add(row);
-                friendsSection.add(Box.createVerticalStrut(5));
+                friendsSection.add(Box.createVerticalStrut(6));
             }
         }
         friendsSection.revalidate();
@@ -342,11 +406,13 @@ public class FriendPanel extends JPanel {
 
     private void showFriendMenu(MouseEvent e, User u) {
         JPopupMenu menu = new JPopupMenu();
+        menu.setFont(Theme.uiFont(12.5f));
         JMenuItem chat = new JMenuItem("Nhắn tin");
+        chat.setFont(Theme.uiFont(12.5f));
         chat.addActionListener(ev -> openDirectChat(u));
         JMenuItem block = new JMenuItem("🚫 Chặn người dùng");
         block.setFont(Theme.emojiFont(12.5f));
-        block.setForeground(Theme.PRIMARY_RED_DARK);
+        block.setForeground(Theme.DANGER_RED);
         // [UI -> GỬI] Menu chuột phải "Chặn người dùng" -> gửi gói USER_BLOCK
         block.addActionListener(ev -> {
             int ok = JOptionPane.showConfirmDialog(this,
@@ -363,7 +429,8 @@ public class FriendPanel extends JPanel {
             );
         });
         JMenuItem remove = new JMenuItem("Huỷ kết bạn");
-        remove.setForeground(Theme.PRIMARY_RED_DARK);
+        remove.setFont(Theme.uiFont(12.5f));
+        remove.setForeground(Theme.DANGER_RED);
         // [UI -> GỬI] Menu chuột phải "Huỷ kết bạn" -> gửi gói FRIEND_REMOVE
         remove.addActionListener(ev -> {
             int ok = JOptionPane.showConfirmDialog(this,
@@ -400,17 +467,19 @@ public class FriendPanel extends JPanel {
     private void renderBlocked() {
         blockedSection.removeAll();
         if (!blocked.isEmpty()) {
-            blockedSection.add(Box.createVerticalStrut(8));
-            blockedSection.add(sectionHeader("Đã chặn (" + blocked.size() + ")"));
+            blockedSection.add(Box.createVerticalStrut(6));
+            blockedSection.add(sectionHeader("Đã chặn", blocked.size(), Theme.TEXT_MUTED));
             for (User u : blocked) {
-                Theme.RoundedPanel row = new Theme.RoundedPanel(12, Color.WHITE, null, Theme.BORDER_PINK);
+                Theme.RoundedPanel row = new Theme.RoundedPanel(
+                        Theme.RADIUS_MD, Theme.SURFACE_ALT, null, Theme.BORDER_PINK);
                 row.setLayout(new BorderLayout(8, 0));
-                row.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
-                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 50));
+                row.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+                row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
                 row.setAlignmentX(LEFT_ALIGNMENT);
                 row.add(userInfoPanel(u), BorderLayout.CENTER);
                 JButton unb = Theme.softButton("Bỏ chặn");
                 unb.setFont(Theme.uiFont(Font.BOLD, 11f));
+                unb.setPreferredSize(new Dimension(78, 32));
                 unb.addActionListener(ev -> Theme.runAsync(
                         () -> conn.request(new Packet(PacketType.USER_UNBLOCK).put("userId", u.id)),
                         res -> { if (res.isOk()) refresh(); },
@@ -418,7 +487,7 @@ public class FriendPanel extends JPanel {
                 ));
                 row.add(unb, BorderLayout.EAST);
                 blockedSection.add(row);
-                blockedSection.add(Box.createVerticalStrut(5));
+                blockedSection.add(Box.createVerticalStrut(6));
             }
         }
         blockedSection.revalidate();
@@ -445,36 +514,44 @@ public class FriendPanel extends JPanel {
     }
 
     private JPanel userInfoPanel(User u) {
-        JPanel p = new JPanel(new GridLayout(0, 1));
+        JPanel p = new JPanel();
         p.setOpaque(false);
-        JLabel name = new JLabel(u.name == null ? "" : Theme.escapeHtml(u.name));
-        name.setFont(Theme.uiFont(Font.BOLD, 13f));
+        p.setLayout(new BoxLayout(p, BoxLayout.Y_AXIS));
+        String nameText = u.name == null ? "" : u.name;
+        JLabel name = new JLabel(Theme.escapeHtml(Theme.truncate(nameText, 26)));
+        name.setFont(Theme.uiFont(Font.BOLD, 13.5f));
         name.setForeground(Theme.TEXT_DARK);
+        name.setToolTipText(nameText);
+        name.setAlignmentX(LEFT_ALIGNMENT);
         p.add(name);
         if (u.phone != null) {
             JLabel phone = new JLabel(Theme.escapeHtml(u.phone));
-            phone.setFont(Theme.uiFont(11f));
+            phone.setFont(Theme.uiFont(11.5f));
             phone.setForeground(Theme.TEXT_MUTED);
+            phone.setAlignmentX(LEFT_ALIGNMENT);
             p.add(phone);
         }
         return p;
     }
 
-    private JLabel sectionHeader(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.uiFont(Font.BOLD, 12f));
-        l.setForeground(Theme.TEXT_MUTED);
-        l.setBorder(BorderFactory.createEmptyBorder(4, 4, 6, 4));
-        l.setAlignmentX(LEFT_ALIGNMENT);
-        return l;
-    }
+    private JPanel sectionHeader(String text, int count, Color accent) {
+        JPanel row = new JPanel(new BorderLayout(6, 0));
+        row.setOpaque(false);
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        row.setBorder(BorderFactory.createEmptyBorder(10, 4, 7, 4));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 38));
 
-    private JLabel mutedLabel(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.uiFont(12f));
-        l.setForeground(Theme.TEXT_MUTED);
-        l.setBorder(BorderFactory.createEmptyBorder(2, 6, 6, 6));
-        l.setAlignmentX(LEFT_ALIGNMENT);
-        return l;
+        JLabel label = new JLabel(text);
+        label.setFont(Theme.uiFont(Font.BOLD, 12.5f));
+        label.setForeground(Theme.TEXT_DARK);
+        row.add(label, BorderLayout.CENTER);
+
+        Color pillBg = Theme.SURFACE_SUBTLE;
+        if (Theme.PRIMARY_RED.equals(accent)) pillBg = Theme.PRIMARY_SOFT;
+        else if (Theme.PRIMARY_PURPLE.equals(accent)) pillBg = Theme.PURPLE_SOFT;
+        Theme.PillLabel countPill = new Theme.PillLabel(String.valueOf(count), pillBg, accent, 10f, false);
+        countPill.setBorder(BorderFactory.createEmptyBorder(1, 7, 1, 7));
+        row.add(countPill, BorderLayout.EAST);
+        return row;
     }
 }

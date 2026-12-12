@@ -14,6 +14,7 @@ import java.awt.*;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -34,14 +35,49 @@ public final class EmojiAssets {
     private EmojiAssets() {
     }
 
-    public static final String[] PICKER_EMOJIS = {
-            "😀", "😂", "🥰", "😍", "🤩", "😎",
-            "😊", "😉", "😅", "🤣", "😢", "😭",
-            "😮", "😱", "😡", "🤔", "😴", "🥳",
-            "❤️", "🩷", "💜", "🔥", "✨", "🎉",
-            "👍", "👎", "👏", "🙌", "🙏", "🤝",
-            "🍓", "🍇", "☕", "🎂", "🎵", "💯"
+    public static final String[] PICKER_CATEGORY_NAMES = {
+            "Cảm xúc", "Cử chỉ", "Yêu thương", "Đời sống"
     };
+
+    /** Bốn nhóm emoji, mỗi nhóm một lưới 6×6 trong {@link EmojiPicker}. */
+    public static final String[][] PICKER_CATEGORIES = {
+            {
+                    "😀", "😂", "🥰", "😍", "🤩", "😎",
+                    "😊", "😉", "😅", "🤣", "😢", "😭",
+                    "😮", "😱", "😡", "🤔", "😴", "🥳",
+                    "😆", "😋", "😜", "🤪", "😇", "🥺",
+                    "😤", "😳", "🤯", "🤗", "🤭", "🫢",
+                    "🫣", "😬", "🙄", "🥱", "😵", "😷"
+            },
+            {
+                    "👍", "👎", "👏", "🙌", "🙏", "🤝",
+                    "✌️", "🤞", "🤟", "🤘", "🤙", "👋",
+                    "💪", "👊", "✊", "🖐️", "👌", "🤌",
+                    "🫶", "🫰", "👉", "👈", "👆", "👇",
+                    "☝️", "🤛", "🤜", "👐", "🤲", "🫱",
+                    "🫲", "🫳", "🦾", "✍️", "💅", "🤳"
+            },
+            {
+                    "❤️", "🩷", "🧡", "💛", "💚", "💙",
+                    "💜", "🖤", "🤍", "🤎", "💔", "💕",
+                    "💞", "💓", "💗", "💖", "💘", "💝",
+                    "❣️", "💋", "🔥", "✨", "⭐", "🌟",
+                    "💫", "⚡", "🌈", "☀️", "🌙", "☁️",
+                    "🎉", "🎊", "🎈", "🎁", "🎵", "💯"
+            },
+            {
+                    "🍓", "🍇", "🍉", "🍊", "🍋", "🍌",
+                    "🍍", "🍎", "🍑", "🍒", "🥝", "🍅",
+                    "🥑", "🌽", "🥕", "🍞", "🧀", "🍔",
+                    "🍟", "🍕", "🍜", "🍣", "🍩", "🍪",
+                    "🎂", "🍰", "🧁", "☕", "🍵", "🧋",
+                    "🍺", "🐶", "🐱", "🐼", "🐰", "🦊"
+            }
+    };
+
+    public static final String[] PICKER_EMOJIS = Arrays.stream(PICKER_CATEGORIES)
+            .flatMap(Arrays::stream)
+            .toArray(String[]::new);
 
     public static final String[] REACTION_EMOJIS = {
             "👍", "❤️", "😂", "😮", "😢", "😡"
@@ -52,7 +88,6 @@ public final class EmojiAssets {
      * đồng thời chỉ cần raster hoá một lần cho mọi kích thước hiển thị.
      */
     private static final int SOURCE_PX = 96;
-    private static final String[] EXTRA_EMOJIS = {"😆"};
     private static final Set<Integer> KNOWN_CODEPOINTS = new HashSet<>();
     private static final Map<String, BufferedImage> RAW_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, ImageIcon> ICON_CACHE = new ConcurrentHashMap<>();
@@ -63,7 +98,6 @@ public final class EmojiAssets {
     static {
         registerAll(PICKER_EMOJIS);
         registerAll(REACTION_EMOJIS);
-        registerAll(EXTRA_EMOJIS);
     }
 
     private static void registerAll(String[] emojis) {
@@ -139,10 +173,7 @@ public final class EmojiAssets {
         }
     }
 
-    /**
-     * Chủ động raster emoji ở nền để lần đầu mở picker không bị khựng vì Batik parse 36 file SVG.
-     * Gọi một lần sau khi cửa sổ chính hiện ra.
-     */
+    /** Chủ động raster emoji ở nền để lần đầu mở picker không bị khựng vì Batik parse hàng trăm file SVG. */
     public static void warmUpAsync() {
         // Idempotent: ZaloApp gọi trước login, MainFrame gọi lại sau login không tạo thêm thread.
         if (!WARMING.compareAndSet(false, true)) return;
@@ -245,13 +276,15 @@ public final class EmojiAssets {
                     ImageIcon ic = icon(em, iconPx);
                     if (ic != null) {
                         flush(doc, plain, baseAttr);
-                        i += charCount;
-                        if (i < text.length() && text.charAt(i) == '\uFE0F') i++;
-                        // Unique seq prevents DefaultStyledDocument from merging adjacent identical emojis into one IconView.
+                        int end = i + charCount;
+                        if (end < text.length() && text.charAt(end) == '\uFE0F') end++;
+                        // Giữ nguyên chuỗi gốc (kể cả U+FE0F) để copy/nháp/gửi không mất ký tự.
+                        String fullEmoji = text.substring(i, end);
                         SimpleAttributeSet iconAttr = new SimpleAttributeSet(baseAttr);
                         StyleConstants.setIcon(iconAttr, ic);
                         iconAttr.addAttribute("emoji-seq", iconSeq++);
-                        doc.insertString(doc.getLength(), em, iconAttr);
+                        doc.insertString(doc.getLength(), fullEmoji, iconAttr);
+                        i = end;
                         continue;
                     }
                 }

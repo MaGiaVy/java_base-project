@@ -1,0 +1,4 @@
+Emoji graphics: Twemoji by Twitter/X contributors and contributors to the jdecked fork.
+License: CC-BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+Source: https://github.com/jdecked/twemoji
+Files downloaded from https://cdn.jsdelivr.net/gh/jdecked/twemoji@15.1.0/assets/

@@ -6,6 +6,7 @@ import com.zalolite.common.PacketType;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 
 /**
  * Hộp thoại quên mật khẩu và đặt lại mật khẩu qua mã OTP 6 chữ số.
@@ -19,26 +20,38 @@ public class ForgotPasswordDialog extends JDialog {
 
         JPanel root = new JPanel();
         root.setLayout(new BoxLayout(root, BoxLayout.Y_AXIS));
-        root.setBackground(Theme.SIDEBAR_BG);
-        root.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
+        root.setBackground(Theme.APP_BG);
+        root.setBorder(BorderFactory.createEmptyBorder(20, 22, 20, 22));
 
         JLabel title = new JLabel("Khôi phục mật khẩu");
-        title.setFont(Theme.emojiFont(Font.BOLD, 16f));
-        title.setForeground(Theme.PRIMARY_RED);
+        title.setFont(Theme.emojiFont(Font.BOLD, 20f));
+        title.setForeground(Theme.TEXT_DARK);
         title.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel sub = new JLabel("Nhận mã OTP qua email rồi đặt mật khẩu mới.");
+        sub.setFont(Theme.uiFont(12f));
+        sub.setForeground(Theme.TEXT_MUTED);
+        sub.setAlignmentX(LEFT_ALIGNMENT);
         root.add(title);
-        root.add(Box.createVerticalStrut(12));
+        root.add(Box.createVerticalStrut(3));
+        root.add(sub);
+        root.add(Box.createVerticalStrut(14));
 
         // Bước 1: Yêu cầu mã OTP
         Theme.RoundedPanel step1 = cardPanel("Bước 1: Nhận mã OTP");
         JTextField phoneField = new JTextField();
+        Theme.styleInput(phoneField);
         phoneField.putClientProperty("JTextField.placeholderText", "Nhập số điện thoại đã đăng ký");
         JButton sendOtpBtn = Theme.primaryButton("Gửi mã OTP");
+        sendOtpBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        sendOtpBtn.setPreferredSize(new Dimension(0, 42));
         JLabel otpStatus = statusLabel();
 
         step1.add(fieldLabel("Số điện thoại"));
+        step1.add(Box.createVerticalStrut(4));
         step1.add(phoneField);
+        step1.add(Box.createVerticalStrut(8));
         step1.add(sendOtpBtn);
+        step1.add(Box.createVerticalStrut(4));
         step1.add(otpStatus);
         root.add(step1);
         root.add(Box.createVerticalStrut(12));
@@ -46,21 +59,35 @@ public class ForgotPasswordDialog extends JDialog {
         // Bước 2: Nhập OTP & mật khẩu mới (khóa cho đến khi bước 1 thành công)
         Theme.RoundedPanel step2 = cardPanel("Bước 2: Đặt lại mật khẩu");
         JTextField otpField = new JTextField();
+        Theme.styleInput(otpField);
         otpField.putClientProperty("JTextField.placeholderText", "Nhập mã OTP 6 chữ số");
         JPasswordField newPassField = new JPasswordField();
+        Theme.stylePassword(newPassField);
+        newPassField.putClientProperty("JTextField.placeholderText", "Ít nhất 6 ký tự");
         JPasswordField confirmPassField = new JPasswordField();
+        Theme.stylePassword(confirmPassField);
+        confirmPassField.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu mới");
         JLabel resetStatus = statusLabel();
         JButton resetBtn = Theme.primaryButton("Đặt lại mật khẩu");
+        resetBtn.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        resetBtn.setPreferredSize(new Dimension(0, 42));
 
         setStep2Enabled(false, otpField, newPassField, confirmPassField, resetBtn);
 
         step2.add(fieldLabel("Mã OTP (6 chữ số)"));
+        step2.add(Box.createVerticalStrut(4));
         step2.add(otpField);
+        step2.add(Box.createVerticalStrut(8));
         step2.add(fieldLabel("Mật khẩu mới (ít nhất 6 ký tự)"));
+        step2.add(Box.createVerticalStrut(4));
         step2.add(newPassField);
+        step2.add(Box.createVerticalStrut(8));
         step2.add(fieldLabel("Xác nhận mật khẩu mới"));
+        step2.add(Box.createVerticalStrut(4));
         step2.add(confirmPassField);
+        step2.add(Box.createVerticalStrut(4));
         step2.add(resetStatus);
+        step2.add(Box.createVerticalStrut(4));
         step2.add(resetBtn);
         root.add(step2);
 
@@ -144,9 +171,13 @@ public class ForgotPasswordDialog extends JDialog {
 
         setContentPane(root);
         pack();
-        setSize(420, getHeight() + 8);
+        Rectangle usable = GraphicsEnvironment.getLocalGraphicsEnvironment().getMaximumWindowBounds();
+        setSize(460, Math.min(Math.max(620, getHeight() + 4), usable.height - 12));
         setResizable(false);
         setLocationRelativeTo(owner);
+        getRootPane().registerKeyboardAction(e -> dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
     }
 
     /** [CỔNG/GIAO THỨC] Mở kết nối TLS tạm (:9000), gửi 1 gói tin yêu cầu rồi đóng ngay sau khi nhận phản hồi. */
@@ -165,21 +196,21 @@ public class ForgotPasswordDialog extends JDialog {
     }
 
     private static Theme.RoundedPanel cardPanel(String titleText) {
-        Theme.RoundedPanel card = new Theme.RoundedPanel(16, Color.WHITE, null, Theme.BORDER_PINK);
-        card.setLayout(new GridLayout(0, 1, 6, 5));
-        card.setBorder(BorderFactory.createEmptyBorder(12, 16, 14, 16));
+        Theme.RoundedPanel card = new Theme.RoundedPanel(Theme.RADIUS_LG, Color.WHITE, null, Theme.BORDER_PINK);
+        card.setLayout(new BoxLayout(card, BoxLayout.Y_AXIS));
+        card.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
         card.setAlignmentX(LEFT_ALIGNMENT);
         JLabel title = new JLabel(titleText);
         title.setFont(Theme.uiFont(Font.BOLD, 13.5f));
         title.setForeground(Theme.PRIMARY_PURPLE);
+        title.setAlignmentX(LEFT_ALIGNMENT);
         card.add(title);
+        card.add(Box.createVerticalStrut(6));
         return card;
     }
 
     private static JLabel fieldLabel(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.uiFont(Font.BOLD, 12f));
-        l.setForeground(Theme.TEXT_DARK);
+        JLabel l = Theme.fieldLabel(text);
         return l;
     }
 
@@ -187,6 +218,8 @@ public class ForgotPasswordDialog extends JDialog {
         JLabel l = new JLabel(" ");
         l.setFont(Theme.uiFont(12f));
         l.setForeground(Theme.PRIMARY_RED_DARK);
+        l.setAlignmentX(LEFT_ALIGNMENT);
+        l.setMaximumSize(new Dimension(Integer.MAX_VALUE, 20));
         return l;
     }
 

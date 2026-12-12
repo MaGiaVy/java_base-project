@@ -9,6 +9,7 @@ import com.zalolite.common.User;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -27,8 +28,10 @@ public class GroupManageDialog extends JDialog {
     private final Consumer<String> onRenamed;
 
     private final JLabel nameLabel = new JLabel();
+    private final JLabel subtitleLabel = new JLabel();
     private final JPanel membersPanel = new JPanel();
     private final JLabel status = new JLabel(" ");
+    private final Theme.PillLabel countPill = new Theme.PillLabel("0", Theme.PURPLE_SOFT, Theme.PRIMARY_PURPLE, 10f, false);
     private final Set<Long> memberIds = new HashSet<>();
 
     public GroupManageDialog(Frame owner, Connection conn, User me, Conversation conv,
@@ -40,71 +43,135 @@ public class GroupManageDialog extends JDialog {
         this.onRenamed = onRenamed;
         this.onLeftGroup = onLeftGroup;
 
-        setSize(430, 500);
+        setSize(500, 600);
+        setMinimumSize(new Dimension(460, 540));
+        setResizable(true);
         setLocationRelativeTo(owner);
 
         boolean isOwner = me.id == conv.ownerId;
 
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setBackground(Theme.SIDEBAR_BG);
-        root.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(Theme.APP_BG);
+        root.setBorder(BorderFactory.createEmptyBorder(18, 20, 18, 20));
 
-        JPanel header = new JPanel(new BorderLayout(8, 0));
-        header.setOpaque(false);
-        nameLabel.setText(Theme.escapeHtml(conv.name == null ? "" : conv.name));
-        nameLabel.setFont(Theme.uiFont(Font.BOLD, 16f));
+        // Header card: avatar + tên nhóm + số thành viên + nút đổi tên
+        Theme.RoundedPanel header = new Theme.RoundedPanel(
+                Theme.RADIUS_LG, Theme.PRIMARY_SOFT, Theme.PURPLE_SOFT, null);
+        header.setLayout(new BorderLayout(12, 0));
+        header.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+
+        Theme.AvatarBadge avatar = new Theme.AvatarBadge(
+                conv.name, 52, Theme.avatarColor(conv.id, true), false, false);
+        header.add(avatar, BorderLayout.WEST);
+
+        JPanel headerInfo = new JPanel();
+        headerInfo.setOpaque(false);
+        headerInfo.setLayout(new BoxLayout(headerInfo, BoxLayout.Y_AXIS));
+
+        nameLabel.setText(Theme.escapeHtml(Theme.truncate(conv.name == null ? "" : conv.name, 34)));
+        nameLabel.setToolTipText(conv.name);
+        nameLabel.setFont(Theme.uiFont(Font.BOLD, 17f));
         nameLabel.setForeground(Theme.TEXT_DARK);
-        header.add(nameLabel, BorderLayout.CENTER);
+        nameLabel.setAlignmentX(LEFT_ALIGNMENT);
+
+        subtitleLabel.setFont(Theme.uiFont(12f));
+        subtitleLabel.setForeground(Theme.TEXT_MUTED);
+        subtitleLabel.setAlignmentX(LEFT_ALIGNMENT);
+        updateSubtitle(isOwner);
+
+        headerInfo.add(nameLabel);
+        headerInfo.add(Box.createVerticalStrut(3));
+        headerInfo.add(subtitleLabel);
+        header.add(headerInfo, BorderLayout.CENTER);
 
         if (isOwner) {
             JButton renameBtn = Theme.softButton("Đổi tên");
+            renameBtn.setFont(Theme.uiFont(Font.BOLD, 12f));
+            renameBtn.setPreferredSize(new Dimension(78, 34));
             renameBtn.addActionListener(e -> doRename());
             header.add(renameBtn, BorderLayout.EAST);
         }
 
+        // Section title + member list
+        JPanel listHeader = new JPanel(new BorderLayout(6, 0));
+        listHeader.setOpaque(false);
+        JLabel listTitle = new JLabel("Thành viên nhóm");
+        listTitle.setFont(Theme.uiFont(Font.BOLD, 13f));
+        listTitle.setForeground(Theme.TEXT_DARK);
+        countPill.setBorder(BorderFactory.createEmptyBorder(2, 8, 2, 8));
+        listHeader.add(listTitle, BorderLayout.CENTER);
+        listHeader.add(countPill, BorderLayout.EAST);
+
         membersPanel.setLayout(new BoxLayout(membersPanel, BoxLayout.Y_AXIS));
         membersPanel.setBackground(Color.WHITE);
-        membersPanel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        membersPanel.setBorder(BorderFactory.createEmptyBorder(10, 10, 10, 10));
         JScrollPane scroll = new JScrollPane(membersPanel);
-        scroll.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_PINK), "Thành viên nhóm"));
+        scroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_PINK));
+        scroll.getViewport().setBackground(Color.WHITE);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
 
-        JPanel bottom = new JPanel(new BorderLayout(6, 6));
+        JPanel center = new JPanel(new BorderLayout(0, 8));
+        center.setOpaque(false);
+        center.add(listHeader, BorderLayout.NORTH);
+        center.add(scroll, BorderLayout.CENTER);
+
+        // Footer: trạng thái + hành động
+        JPanel bottom = new JPanel(new BorderLayout(0, 8));
         bottom.setOpaque(false);
         status.setFont(Theme.uiFont(12f));
-        status.setForeground(Theme.PRIMARY_RED_DARK);
+        status.setForeground(Theme.DANGER_RED);
+        status.setMinimumSize(new Dimension(0, 20));
+        bottom.add(status, BorderLayout.NORTH);
 
         JPanel btns = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         btns.setOpaque(false);
-        if (isOwner) {
-            JButton addBtn = Theme.primaryButton("+ Thêm thành viên");
-            addBtn.addActionListener(e -> doAddMember());
-            btns.add(addBtn);
-        }
         JButton leaveBtn = Theme.softButton("Rời nhóm");
-        leaveBtn.setForeground(Theme.PRIMARY_RED_DARK);
+        leaveBtn.setFont(Theme.uiFont(Font.BOLD, 12f));
+        leaveBtn.setForeground(Theme.DANGER_RED);
         leaveBtn.addActionListener(e -> doLeave());
         JButton closeBtn = Theme.softButton("Đóng");
+        closeBtn.setFont(Theme.uiFont(Font.BOLD, 12f));
         closeBtn.addActionListener(e -> dispose());
         btns.add(leaveBtn);
         btns.add(closeBtn);
-
-        bottom.add(status, BorderLayout.NORTH);
+        if (isOwner) {
+            JButton addBtn = Theme.primaryButton("+ Thêm thành viên");
+            addBtn.setFont(Theme.uiFont(Font.BOLD, 12.5f));
+            addBtn.addActionListener(e -> doAddMember());
+            btns.add(addBtn);
+        }
         bottom.add(btns, BorderLayout.SOUTH);
 
         root.add(header, BorderLayout.NORTH);
-        root.add(scroll, BorderLayout.CENTER);
+        root.add(center, BorderLayout.CENTER);
         root.add(bottom, BorderLayout.SOUTH);
         setContentPane(root);
 
+        // Esc đóng hộp thoại, không làm mất thao tác đang chạy.
+        getRootPane().registerKeyboardAction(e -> dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
+
         loadMembers();
+    }
+
+    private void updateSubtitle(boolean isOwner) {
+        String role = isOwner ? "Bạn là trưởng nhóm" : "Nhóm chat";
+        subtitleLabel.setText(conv.memberCount > 0
+                ? conv.memberCount + " thành viên • " + role
+                : role);
     }
 
     /** [UI -> GỬI] Lấy danh sách thành viên hiện tại của nhóm (GROUP_MEMBERS) qua TLS (:9000). */
     private void loadMembers() {
         membersPanel.removeAll();
-        membersPanel.add(new JLabel("Đang tải thành viên..."));
+        JLabel loading = new JLabel("Đang tải thành viên...");
+        loading.setFont(Theme.uiFont(12.5f));
+        loading.setForeground(Theme.TEXT_MUTED);
+        membersPanel.add(loading);
+        membersPanel.revalidate();
+        membersPanel.repaint();
+
         Theme.runAsync(
                 // [GỬI] Gửi gói GROUP_MEMBERS kèm convId
                 () -> conn.request(new Packet(PacketType.GROUP_MEMBERS).put("convId", conv.id)),
@@ -116,12 +183,15 @@ public class GroupManageDialog extends JDialog {
                         return;
                     }
                     List<Member> members = res.getList("members", Member.class);
+                    countPill.setText(String.valueOf(members.size()));
+                    conv.memberCount = members.size();
+                    updateSubtitle(me.id == conv.ownerId);
                     boolean isOwner = me.id == conv.ownerId;
                     for (Member m : members) {
                         if (m.user == null) continue;
                         memberIds.add(m.user.id);
                         membersPanel.add(buildMemberRow(m, isOwner));
-                        membersPanel.add(Box.createVerticalStrut(4));
+                        membersPanel.add(Box.createVerticalStrut(6));
                     }
                     membersPanel.revalidate();
                     membersPanel.repaint();
@@ -131,29 +201,31 @@ public class GroupManageDialog extends JDialog {
     }
 
     private JPanel buildMemberRow(Member m, boolean isOwner) {
-        JPanel row = new JPanel(new BorderLayout(8, 0));
-        row.setBackground(Theme.CHAT_BG);
-        row.setBorder(BorderFactory.createCompoundBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_PINK, 1),
-                BorderFactory.createEmptyBorder(6, 8, 6, 8)
-        ));
-        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 50));
+        Theme.RoundedPanel row = new Theme.RoundedPanel(
+                Theme.RADIUS_MD, Theme.SURFACE_ALT, null, Theme.BORDER_PINK);
+        row.setLayout(new BorderLayout(10, 0));
+        row.setBorder(BorderFactory.createEmptyBorder(8, 10, 8, 10));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, 58));
 
         Theme.AvatarBadge av = new Theme.AvatarBadge(
-                m.user.name, 32, Theme.avatarColor(m.user.id, false), true, m.user.online);
+                m.user.name, 36, Theme.avatarColor(m.user.id, false), true, m.user.online);
         row.add(av, BorderLayout.WEST);
 
-        JPanel info = new JPanel(new GridLayout(0, 1));
+        JPanel info = new JPanel();
         info.setOpaque(false);
+        info.setLayout(new BoxLayout(info, BoxLayout.Y_AXIS));
         String label = m.user.name + (m.user.id == me.id ? " (Bạn)" : "");
-        JLabel name = new JLabel(Theme.escapeHtml(label));
+        JLabel name = new JLabel(Theme.escapeHtml(Theme.truncate(label, 30)));
         name.setFont(Theme.uiFont(Font.BOLD, 13f));
         name.setForeground(Theme.TEXT_DARK);
+        name.setToolTipText(label);
+        name.setAlignmentX(LEFT_ALIGNMENT);
         info.add(name);
         if (m.user.phone != null) {
-            JLabel phone = new JLabel(m.user.phone);
-            phone.setFont(Theme.uiFont(11f));
+            JLabel phone = new JLabel(Theme.escapeHtml(m.user.phone));
+            phone.setFont(Theme.uiFont(11.5f));
             phone.setForeground(Theme.TEXT_MUTED);
+            phone.setAlignmentX(LEFT_ALIGNMENT);
             info.add(phone);
         }
         row.add(info, BorderLayout.CENTER);
@@ -161,10 +233,15 @@ public class GroupManageDialog extends JDialog {
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, 4, 0));
         right.setOpaque(false);
         if ("OWNER".equalsIgnoreCase(m.role)) {
-            right.add(new Theme.PillLabel("Trưởng nhóm", Theme.BUBBLE_OTHER, Theme.PRIMARY_PURPLE, 11f, false));
+            Theme.PillLabel ownerPill = new Theme.PillLabel(
+                    "Trưởng nhóm", Theme.PURPLE_SOFT, Theme.PRIMARY_PURPLE, 10.5f, false);
+            ownerPill.setBorder(BorderFactory.createEmptyBorder(3, 8, 3, 8));
+            right.add(ownerPill);
         } else if (isOwner && m.user.id != me.id) {
             JButton rm = Theme.softButton("Xoá");
-            rm.setForeground(Theme.PRIMARY_RED_DARK);
+            rm.setFont(Theme.uiFont(Font.BOLD, 11f));
+            rm.setForeground(Theme.DANGER_RED);
+            rm.setPreferredSize(new Dimension(56, 30));
             rm.addActionListener(e -> doRemoveMember(m.user));
             right.add(rm);
         }
@@ -187,7 +264,8 @@ public class GroupManageDialog extends JDialog {
                         return;
                     }
                     conv.name = trimmed;
-                    nameLabel.setText(Theme.escapeHtml(trimmed));
+                    nameLabel.setText(Theme.escapeHtml(Theme.truncate(trimmed, 34)));
+                    nameLabel.setToolTipText(trimmed);
                     setTitle("Quản lý nhóm - " + trimmed);
                     if (onRenamed != null) onRenamed.accept(trimmed);
                 },

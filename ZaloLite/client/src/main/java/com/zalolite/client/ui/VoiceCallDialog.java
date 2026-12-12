@@ -37,14 +37,13 @@ public final class VoiceCallDialog extends JDialog {
         setDefaultCloseOperation(DO_NOTHING_ON_CLOSE);
 
         JPanel root = new JPanel(new BorderLayout());
-        root.setBackground(Theme.CHAT_BG);
+        root.setBackground(Theme.APP_BG);
 
         // Header banner
-        JPanel header = new JPanel(new BorderLayout());
-        header.setBackground(Theme.RAIL_BG);
-        header.setBorder(BorderFactory.createEmptyBorder(14, 16, 14, 16));
+        JPanel header = new Theme.GradientPanel(Theme.RAIL_TOP, Theme.RAIL_BOTTOM, false);
+        header.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
         JLabel title = new JLabel(incoming ? "📞 Cuộc gọi đến" : "📞 Cuộc gọi thoại", SwingConstants.CENTER);
-        title.setFont(Theme.emojiFont(Font.BOLD, 14f));
+        title.setFont(Theme.emojiFont(Font.BOLD, 15f));
         title.setForeground(Color.WHITE);
         header.add(title, BorderLayout.CENTER);
         root.add(header, BorderLayout.NORTH);
@@ -56,21 +55,21 @@ public final class VoiceCallDialog extends JDialog {
         center.setBorder(BorderFactory.createEmptyBorder(24, 20, 16, 20));
 
         Theme.AvatarBadge avatar = new Theme.AvatarBadge(
-                peerName, 84, Theme.avatarColor(peerId, false), true, true);
+                peerName, 88, Theme.avatarColor(peerId, false), true, true);
         avatar.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         JLabel nameLabel = new JLabel(peerName == null || peerName.isBlank() ? "Người dùng" : peerName);
-        nameLabel.setFont(Theme.uiFont(Font.BOLD, 18f));
+        nameLabel.setFont(Theme.uiFont(Font.BOLD, 19f));
         nameLabel.setForeground(Theme.TEXT_DARK);
         nameLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         statusLabel = new JLabel(incoming ? "Đang gọi đến..." : "Đang đổ chuông...");
-        statusLabel.setFont(Theme.uiFont(Font.PLAIN, 13f));
+        statusLabel.setFont(Theme.uiFont(Font.PLAIN, 13.5f));
         statusLabel.setForeground(Theme.TEXT_MUTED);
         statusLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 
         timerLabel = new JLabel(" ");
-        timerLabel.setFont(Theme.uiFont(Font.BOLD, 16f));
+        timerLabel.setFont(Theme.uiFont(Font.BOLD, 17f));
         timerLabel.setForeground(Theme.ONLINE_GREEN);
         timerLabel.setAlignmentX(Component.CENTER_ALIGNMENT);
 

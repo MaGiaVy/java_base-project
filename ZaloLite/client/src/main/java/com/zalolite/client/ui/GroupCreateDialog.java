@@ -8,6 +8,7 @@ import com.zalolite.common.User;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -32,39 +33,58 @@ public class GroupCreateDialog extends JDialog {
         this.conn = conn;
         this.onCreated = onCreated;
 
-        setSize(400, 480);
+        setSize(460, 580);
+        setMinimumSize(new Dimension(420, 520));
+        setResizable(true);
         setLocationRelativeTo(owner);
 
-        JPanel root = new JPanel(new BorderLayout(10, 10));
-        root.setBackground(Theme.SIDEBAR_BG);
-        root.setBorder(BorderFactory.createEmptyBorder(16, 18, 16, 18));
+        JPanel root = new JPanel(new BorderLayout(0, 12));
+        root.setBackground(Theme.APP_BG);
+        root.setBorder(BorderFactory.createEmptyBorder(18, 22, 18, 22));
 
-        JPanel top = new JPanel(new BorderLayout(0, 6));
+        JPanel top = new JPanel(new BorderLayout(0, 8));
         top.setOpaque(false);
         JLabel title = new JLabel("Tạo nhóm chat mới");
-        title.setFont(Theme.emojiFont(Font.BOLD, 16f));
-        title.setForeground(Theme.PRIMARY_RED);
+        title.setFont(Theme.uiFont(Font.BOLD, 20f));
+        title.setForeground(Theme.TEXT_DARK);
+        JLabel sub = new JLabel("Đặt tên nhóm và chọn ít nhất 2 người bạn.");
+        sub.setFont(Theme.uiFont(12f));
+        sub.setForeground(Theme.TEXT_MUTED);
+        JPanel titleBox = new JPanel();
+        titleBox.setOpaque(false);
+        titleBox.setLayout(new BoxLayout(titleBox, BoxLayout.Y_AXIS));
+        titleBox.add(title);
+        titleBox.add(Box.createVerticalStrut(2));
+        titleBox.add(sub);
         nameField.putClientProperty("JTextField.placeholderText", "Nhập tên nhóm...");
-        nameField.setPreferredSize(new Dimension(0, 36));
-        top.add(title, BorderLayout.NORTH);
+        Theme.styleInput(nameField);
+        top.add(titleBox, BorderLayout.NORTH);
         top.add(nameField, BorderLayout.SOUTH);
 
+        JLabel listLabel = Theme.fieldLabel("Chọn bạn bè (ít nhất 2 người)");
         listPanel.setLayout(new BoxLayout(listPanel, BoxLayout.Y_AXIS));
         listPanel.setBackground(Color.WHITE);
-        listPanel.setBorder(BorderFactory.createEmptyBorder(6, 8, 6, 8));
+        listPanel.setBorder(BorderFactory.createEmptyBorder(10, 12, 10, 12));
         JScrollPane scroll = new JScrollPane(listPanel);
-        scroll.setBorder(BorderFactory.createTitledBorder(
-                BorderFactory.createLineBorder(Theme.BORDER_PINK), "Chọn bạn bè (ít nhất 2 người)"));
+        scroll.setBorder(BorderFactory.createLineBorder(Theme.BORDER_PINK));
+        scroll.getViewport().setBackground(Color.WHITE);
         scroll.getVerticalScrollBar().setUnitIncrement(16);
 
-        JPanel bottom = new JPanel(new BorderLayout(6, 6));
+        JPanel listWrap = new JPanel(new BorderLayout(0, 7));
+        listWrap.setOpaque(false);
+        listWrap.add(listLabel, BorderLayout.NORTH);
+        listWrap.add(scroll, BorderLayout.CENTER);
+
+        JPanel bottom = new JPanel(new BorderLayout(0, 8));
         bottom.setOpaque(false);
         status.setFont(Theme.uiFont(12f));
-        status.setForeground(Theme.PRIMARY_RED_DARK);
+        status.setForeground(Theme.DANGER_RED);
+        status.setMinimumSize(new Dimension(0, 20));
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         actions.setOpaque(false);
         JButton cancelBtn = Theme.softButton("Huỷ");
         cancelBtn.addActionListener(e -> dispose());
+        createBtn.setPreferredSize(new Dimension(110, 36));
         createBtn.addActionListener(e -> doCreate());
         actions.add(cancelBtn);
         actions.add(createBtn);
@@ -72,9 +92,13 @@ public class GroupCreateDialog extends JDialog {
         bottom.add(actions, BorderLayout.SOUTH);
 
         root.add(top, BorderLayout.NORTH);
-        root.add(scroll, BorderLayout.CENTER);
+        root.add(listWrap, BorderLayout.CENTER);
         root.add(bottom, BorderLayout.SOUTH);
         setContentPane(root);
+        getRootPane().setDefaultButton(createBtn);
+        getRootPane().registerKeyboardAction(e -> dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         loadFriends();
     }
@@ -82,7 +106,12 @@ public class GroupCreateDialog extends JDialog {
     /** [UI -> GỬI] Lấy danh sách bạn bè từ server (FRIEND_LIST) để người dùng tick chọn vào nhóm. */
     private void loadFriends() {
         listPanel.removeAll();
-        listPanel.add(new JLabel("Đang tải danh sách bạn bè..."));
+        JLabel loading = new JLabel("Đang tải danh sách bạn bè...");
+        loading.setFont(Theme.uiFont(12.5f));
+        loading.setForeground(Theme.TEXT_MUTED);
+        listPanel.add(loading);
+        listPanel.revalidate();
+        listPanel.repaint();
         Theme.runAsync(
                 // [GỬI] Gửi gói FRIEND_LIST qua kênh TLS (:9000)
                 () -> conn.request(new Packet(PacketType.FRIEND_LIST)),
@@ -96,6 +125,7 @@ public class GroupCreateDialog extends JDialog {
                     List<User> friends = res.getList("friends", User.class);
                     if (friends.isEmpty()) {
                         JLabel empty = new JLabel("Bạn chưa có bạn bè nào để thêm vào nhóm.");
+                        empty.setFont(Theme.uiFont(12.5f));
                         empty.setForeground(Theme.TEXT_MUTED);
                         listPanel.add(empty);
                     } else {
@@ -104,7 +134,9 @@ public class GroupCreateDialog extends JDialog {
                             cb.setFont(Theme.uiFont(13f));
                             cb.setForeground(Theme.TEXT_DARK);
                             cb.setOpaque(false);
-                            cb.setBorder(BorderFactory.createEmptyBorder(4, 4, 4, 4));
+                            cb.setAlignmentX(Component.LEFT_ALIGNMENT);
+                            cb.setBorder(BorderFactory.createEmptyBorder(7, 6, 7, 6));
+                            cb.setToolTipText(u.name + " • " + u.phone);
                             checks.put(u.id, cb);
                             listPanel.add(cb);
                         }
@@ -121,6 +153,7 @@ public class GroupCreateDialog extends JDialog {
         String groupName = nameField.getText().trim();
         if (groupName.isEmpty()) {
             status.setText("Vui lòng nhập tên nhóm");
+            nameField.requestFocusInWindow();
             return;
         }
         List<Long> memberIds = new ArrayList<>();

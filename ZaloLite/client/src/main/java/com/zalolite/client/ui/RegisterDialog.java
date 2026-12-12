@@ -6,6 +6,7 @@ import com.zalolite.common.PacketType;
 
 import javax.swing.*;
 import java.awt.*;
+import java.awt.event.KeyEvent;
 
 /**
  * Hộp thoại đăng ký tài khoản mới.
@@ -14,6 +15,11 @@ import java.awt.*;
 public class RegisterDialog extends JDialog {
     public RegisterDialog(Frame owner, String server) {
         super(owner, "ZaloLite - Tạo tài khoản", true);
+        setSize(430, 640);
+        setMinimumSize(new Dimension(400, 600));
+        setResizable(false);
+        setLocationRelativeTo(owner);
+
         JTextField phone = new JTextField();
         JTextField name = new JTextField();
         JTextField email = new JTextField();
@@ -22,33 +28,57 @@ public class RegisterDialog extends JDialog {
         JLabel status = new JLabel(" ");
         status.setFont(Theme.uiFont(12f));
         status.setForeground(Theme.DANGER_RED);
+        status.setAlignmentX(LEFT_ALIGNMENT);
         JButton ok = Theme.primaryButton("Đăng ký");
+        ok.setMaximumSize(new Dimension(Integer.MAX_VALUE, 42));
+        ok.setPreferredSize(new Dimension(0, 42));
+        ok.setAlignmentX(LEFT_ALIGNMENT);
 
-        JPanel form = new JPanel(new GridLayout(0, 1, 6, 6));
-        form.setBackground(Theme.SIDEBAR_BG);
+        Theme.styleInput(phone);
+        Theme.styleInput(name);
+        Theme.styleInput(email);
+        Theme.stylePassword(pass);
+        Theme.stylePassword(pass2);
+        phone.putClientProperty("JTextField.placeholderText", "09xx xxx xxx");
+        name.putClientProperty("JTextField.placeholderText", "Tên hiển thị");
+        email.putClientProperty("JTextField.placeholderText", "name@example.com");
+        pass.putClientProperty("JTextField.placeholderText", "Ít nhất 6 ký tự");
+        pass2.putClientProperty("JTextField.placeholderText", "Nhập lại mật khẩu");
+
+        JPanel form = new JPanel();
+        form.setBackground(Theme.APP_BG);
+        form.setLayout(new BoxLayout(form, BoxLayout.Y_AXIS));
         form.setBorder(BorderFactory.createEmptyBorder(20, 24, 20, 24));
 
         JLabel title = new JLabel("Tạo tài khoản ZaloLite");
-        title.setFont(Theme.emojiFont(Font.BOLD, 16f));
-        title.setForeground(Theme.PRIMARY_RED);
-        form.add(title);
+        title.setFont(Theme.uiFont(Font.BOLD, 20f));
+        title.setForeground(Theme.TEXT_DARK);
+        title.setAlignmentX(LEFT_ALIGNMENT);
+        JLabel sub = new JLabel("<html><div style='width:330px'>Chỉ mất một phút để bắt đầu nhắn tin"
+                + " cùng bạn bè trong LAN.</div></html>");
+        sub.setFont(Theme.uiFont(12f));
+        sub.setForeground(Theme.TEXT_MUTED);
+        sub.setAlignmentX(LEFT_ALIGNMENT);
 
-        form.add(fieldLabel("Số điện thoại"));
-        form.add(phone);
-        form.add(fieldLabel("Tên hiển thị"));
-        form.add(name);
-        form.add(fieldLabel("Email (để lấy lại mật khẩu)"));
-        form.add(email);
-        form.add(fieldLabel("Mật khẩu (ít nhất 6 ký tự)"));
-        form.add(pass);
-        form.add(fieldLabel("Nhập lại mật khẩu"));
-        form.add(pass2);
+        form.add(title);
+        form.add(Box.createVerticalStrut(4));
+        form.add(sub);
+        form.add(Box.createVerticalStrut(16));
+
+        addField(form, "Số điện thoại", phone);
+        addField(form, "Tên hiển thị", name);
+        addField(form, "Email (để lấy lại mật khẩu)", email);
+        addField(form, "Mật khẩu (ít nhất 6 ký tự)", pass);
+        addField(form, "Nhập lại mật khẩu", pass2);
         form.add(status);
+        form.add(Box.createVerticalStrut(6));
         form.add(ok);
+
         setContentPane(form);
-        pack();
-        setSize(380, getHeight() + 12);
-        setLocationRelativeTo(owner);
+        getRootPane().setDefaultButton(ok);
+        getRootPane().registerKeyboardAction(e -> dispose(),
+                KeyStroke.getKeyStroke(KeyEvent.VK_ESCAPE, 0),
+                JComponent.WHEN_IN_FOCUSED_WINDOW);
 
         // [UI -> GỬI] Bấm nút "Đăng ký": mở kết nối TLS tạm (:9000) và gửi gói REGISTER chứa SĐT, tên, email, mật khẩu
         ok.addActionListener(e -> {
@@ -88,10 +118,12 @@ public class RegisterDialog extends JDialog {
         });
     }
 
-    private static JLabel fieldLabel(String text) {
-        JLabel l = new JLabel(text);
-        l.setFont(Theme.uiFont(Font.BOLD, 12f));
-        l.setForeground(Theme.TEXT_DARK);
-        return l;
+    private static void addField(JPanel form, String label, JTextField field) {
+        JLabel l = Theme.fieldLabel(label);
+        l.setAlignmentX(LEFT_ALIGNMENT);
+        form.add(l);
+        form.add(Box.createVerticalStrut(5));
+        form.add(field);
+        form.add(Box.createVerticalStrut(12));
     }
 }
