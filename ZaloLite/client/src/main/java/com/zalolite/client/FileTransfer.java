@@ -55,6 +55,18 @@ public final class FileTransfer {
      * và cờ {@code transcoded} (khi server tự chuẩn hóa video sang MP4 H.264/AAC).
      */
     public static UploadResult uploadWithMeta(String host, int port, File file, ProgressListener listener) throws IOException {
+        try {
+            return doUpload(host, port, file, listener, true);
+        } catch (UnsupportedUploadV2Exception fallback) {
+            return doUpload(host, port, file, listener, false);
+        }
+    }
+
+    private static final class UnsupportedUploadV2Exception extends IOException {
+        UnsupportedUploadV2Exception(String msg) { super(msg); }
+    }
+
+    private static UploadResult doUpload(String host, int port, File file, ProgressListener listener, boolean v2) throws IOException {
         if (file == null || !file.isFile()) {
             throw new IOException("File không tồn tại");
         }
@@ -68,8 +80,8 @@ public final class FileTransfer {
              DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE));
              DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), BUFFER_SIZE))) {
 
-            // [GỬI] Gửi header lệnh UPLOAD2 kèm tên file và kích thước
-            out.writeUTF("UPLOAD2");
+            // [GỬI] Gửi header lệnh UPLOAD2 (hoặc UPLOAD khi fallback server cũ) kèm tên file và kích thước
+            out.writeUTF(v2 ? "UPLOAD2" : "UPLOAD");
             out.writeUTF(file.getName());
             out.writeLong(size);
             out.flush();
@@ -77,7 +89,11 @@ public final class FileTransfer {
             // [NHẬN] Chờ server xác nhận "OK" trước khi đẩy dữ liệu nhị phân
             String status = in.readUTF();
             if (!"OK".equals(status)) {
-                throw new IOException(in.readUTF());
+                String err = in.readUTF();
+                if (v2 && "Lệnh không hợp lệ".equals(err)) {
+                    throw new UnsupportedUploadV2Exception(err);
+                }
+                throw new IOException(err);
             }
 
             // [GỬI] Đọc file từ đĩa và gửi từng khối 8KB qua TCP, cập nhật tiến độ
