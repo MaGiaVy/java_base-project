@@ -79,9 +79,19 @@ public class EmojiTextField extends JTextPane {
 
     @Override
     public boolean getScrollableTracksViewportWidth() {
-        // Luôn trả false để ô nhập 1 dòng cuộn ngang mượt (ViewportLayout vẫn tự kéo đầy khi text ngắn),
-        // tránh gọi lại getUI().getPreferredSize(this) gây layout đệ quy trong ScrollPaneLayout.
+        // Luôn trả false để giữ ô nhập 1 dòng cuộn ngang mượt, tránh gọi lại getUI().getPreferredSize() đệ quy.
         return false;
+    }
+
+    @Override
+    public Dimension getPreferredSize() {
+        Dimension d = super.getPreferredSize();
+        Container parent = getParent();
+        if (parent instanceof JViewport) {
+            // Đảm bảo ô nhập luôn rộng ít nhất bằng viewport khi rỗng/ngắn để click vào đâu cũng focus được.
+            d.width = Math.max(d.width, parent.getWidth());
+        }
+        return d;
     }
 
     @Override

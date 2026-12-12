@@ -88,6 +88,12 @@ class EmojiTextFieldTest {
                 frame.add(shell, BorderLayout.SOUTH);
                 frame.setSize(450, 150);
                 frame.setVisible(true);
+                frame.validate();
+
+                // Khi rỗng, ô nhập phải phủ trọn viewport để click vào bất kỳ đâu cũng focus và gõ được.
+                assertTrue(field.getWidth() >= sp.getViewport().getWidth(),
+                        "Empty EmojiTextField width (" + field.getWidth() + ") must fill viewport (" + sp.getViewport().getWidth() + ")");
+                assertEquals(field, SwingUtilities.getDeepestComponentAt(sp, sp.getWidth() / 2, sp.getHeight() / 2));
 
                 // Mô phỏng bộ gõ IME tiếng Việt Windows + chèn emoji vượt quá bề rộng ô nhập
                 field.dispatchEvent(imeEvent(field, "an", 0));
