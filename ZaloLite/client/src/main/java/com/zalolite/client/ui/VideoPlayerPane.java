@@ -1,5 +1,6 @@
 package com.zalolite.client.ui;
 
+import com.zalolite.client.MediaCache;
 import javafx.application.Platform;
 import javafx.embed.swing.JFXPanel;
 import javafx.scene.Scene;
@@ -19,6 +20,10 @@ import java.awt.event.WindowEvent;
 import java.awt.geom.Path2D;
 import java.awt.geom.RoundRectangle2D;
 import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -410,7 +415,8 @@ public class VideoPlayerPane extends JPanel {
         viewportCards.show(viewport, CARD_VIDEO);
 
         final JFXPanel targetPanel = fxPanel;
-        final String mediaUri = videoFile.toURI().toString();
+        final File playableFile = prepareSafeMediaFile(videoFile);
+        final String mediaUri = playableFile.toURI().toASCIIString();
         Platform.runLater(() -> {
             if (disposed.get()) return;
             try {
@@ -597,6 +603,37 @@ public class VideoPlayerPane extends JPanel {
     private void openFullDialog() {
         resumeOrPause(false);
         showFullPlayerDialog(this, videoFile, fileName, onDownloadClick, onOpenExternal);
+    }
+
+    /**
+     * JavaFX GStreamer trên Windows lỗi ERROR_MEDIA_INVALID khi đường dẫn có khoảng trắng (%20) hoặc ký tự Unicode.
+     * Nếu đường dẫn gốc có ký tự ngoài ASCII/khoảng trắng, tạo hard-link (0 byte, tức thì) hoặc bản sao trong MediaCache
+     * với tên SHA-256 thuần ASCII trước khi đưa vào {@link Media}.
+     */
+    static File prepareSafeMediaFile(File src) {
+        if (src == null || !src.isFile()) return src;
+        String abs = src.getAbsolutePath();
+        if (abs.matches("[A-Za-z0-9_.:\\\\/-]+")) {
+            return src;
+        }
+        File safe = MediaCache.fileFor("local:" + abs + ":" + src.length() + ":" + src.lastModified(), src.getName());
+        if (MediaCache.isUsable(safe, src.length())) {
+            return safe;
+        }
+        try {
+            Path srcPath = src.toPath();
+            Path dstPath = safe.toPath();
+            Files.createDirectories(dstPath.getParent());
+            Files.deleteIfExists(dstPath);
+            try {
+                Files.createLink(dstPath, srcPath);
+            } catch (IOException | UnsupportedOperationException linkUnsupported) {
+                Files.copy(srcPath, dstPath, StandardCopyOption.REPLACE_EXISTING);
+            }
+            return safe;
+        } catch (IOException ex) {
+            return src;
+        }
     }
 
     private void showErrorState() {
