@@ -367,7 +367,7 @@ public class ChatPanel extends JPanel {
         imgBtn.addActionListener(e -> chooseAndSendImage());
         toolbar.add(imgBtn);
 
-        JButton fileBtn = iconButton("📎", "Gửi tệp, video (.mp4) hoặc âm thanh (.wav)");
+        JButton fileBtn = iconButton("📎", "Gửi tệp, video hoặc âm thanh (.wav)");
         fileBtn.addActionListener(e -> chooseAndSendFile());
         toolbar.add(fileBtn);
 
@@ -826,10 +826,6 @@ public class ChatPanel extends JPanel {
                 sendMediaFile(f, Message.KIND_IMAGE, 0);
             } else if (isInlineVideo(lower)) {
                 sendMediaFile(f, Message.KIND_VIDEO, 0);
-            } else if (lower.endsWith(".mov") || lower.endsWith(".mkv")
-                    || lower.endsWith(".avi") || lower.endsWith(".webm")) {
-                // JavaFX Media không đảm bảo đọc các container này; gửi dạng tệp để người nhận tải/mở bằng player máy.
-                sendMediaFile(f, Message.KIND_FILE, 0);
             } else if (lower.endsWith(".wav")) {
                 int dur = 0;
                 try { dur = AudioHelper.wavDurationSec(f); } catch (Exception ignored) {}
@@ -1010,15 +1006,29 @@ public class ChatPanel extends JPanel {
             String transport = "SERVER";
             String transferId = UUID.randomUUID().toString();
 
-            // 1. [GỬI] Bản canonical trên FileServer — đây là nguồn tải lại khi P2P lỗi/restart.
-            String filePath = FileTransfer.upload(conn.getHost(), conn.getFilePort(), file,
-                    (d, t) -> showProgress("Đang gửi (Server): " + file.getName(), d, t));
-            if (localMediaFiles != null) {
+            // 1. [GỬI] Bản canonical trên FileServer — nếu là video chưa chuẩn H.264/AAC, server tự chuẩn hóa sang MP4.
+            boolean isVideo = Message.KIND_VIDEO.equals(kind);
+            FileTransfer.UploadResult up = FileTransfer.uploadWithMeta(conn.getHost(), conn.getFilePort(), file,
+                    (d, t) -> {
+                        if (isVideo && d >= t) {
+                            showProgress("Đang chuẩn hóa video trên server: " + file.getName(), 100, 100);
+                        } else {
+                            showProgress("Đang gửi (Server): " + file.getName(), d, t);
+                        }
+                    });
+            String filePath = up.fileId();
+            long finalSize = up.fileSize();
+            String finalName = up.transcoded() && !file.getName().toLowerCase().endsWith(".mp4")
+                    ? replaceExtWithMp4(file.getName()) : file.getName();
+
+            // Chỉ giữ bản gốc trong cache RAM và chạy P2P khi server không chuyển đổi codec.
+            // Nếu server đã chuẩn hóa (VD: AV1/MKV -> H.264 MP4), để cả 2 bên tải bản H.264 từ server.
+            if (!up.transcoded() && localMediaFiles != null) {
                 localMediaFiles.put(filePath, file);
             }
 
             // 2. [GỬI] P2P chỉ là fast-path cho chat 1-1; lỗi P2P không làm mất tin nhắn.
-            if (!conv.isGroup && !conv.isCloud && conv.peerId > 0) {
+            if (!up.transcoded() && !conv.isGroup && !conv.isCloud && conv.peerId > 0) {
                 try {
                     Packet lk = conn.request(new Packet(PacketType.P2P_LOOKUP).put("userId", conv.peerId));
                     if (lk.isOk() && lk.bool("online")) {
@@ -1041,10 +1051,10 @@ public class ChatPanel extends JPanel {
             Packet req = new Packet(PacketType.MSG_SEND)
                     .put("convId", conv.id)
                     .put("kind", kind)
-                    .put("content", file.getName())
+                    .put("content", finalName)
                     .put("filePath", filePath)
-                    .put("fileName", file.getName())
-                    .put("fileSize", file.length())
+                    .put("fileName", finalName)
+                    .put("fileSize", finalSize)
                     .put("durationSec", durationSec)
                     .put("transferId", transferId)
                     .put("transport", transport);
@@ -1145,6 +1155,8 @@ public class ChatPanel extends JPanel {
         Theme.runAsync(
                 () -> {
                     String fp = m.filePath;
+                    String fn = m.fileName;
+                    long fs = m.fileSize;
                     String tr = "SERVER";
                     // Tin nhắn cũ dùng p2p:// cần đưa lên FileServer trước; tin nhắn mới đã có sẵn bản server.
                     if (fp != null && fp.startsWith("p2p://")) {
@@ -1152,16 +1164,21 @@ public class ChatPanel extends JPanel {
                         if (local == null || !local.isFile()) {
                             throw new Exception("Tệp P2P không còn trên máy để chuyển tiếp");
                         }
-                        fp = FileTransfer.upload(conn.getHost(), conn.getFilePort(), local, null);
-                        if (localMediaFiles != null) localMediaFiles.put(fp, local);
+                        FileTransfer.UploadResult up = FileTransfer.uploadWithMeta(conn.getHost(), conn.getFilePort(), local, null);
+                        fp = up.fileId();
+                        fs = up.fileSize();
+                        if (up.transcoded() && fn != null && !fn.toLowerCase().endsWith(".mp4")) {
+                            fn = replaceExtWithMp4(fn);
+                        }
+                        if (!up.transcoded() && localMediaFiles != null) localMediaFiles.put(fp, local);
                     }
                     return conn.request(new Packet(PacketType.MSG_SEND)
                             .put("convId", dest.id)
                             .put("kind", m.kind == null ? Message.KIND_TEXT : m.kind)
                             .put("content", m.content)
                             .put("filePath", fp)
-                            .put("fileName", m.fileName)
-                            .put("fileSize", m.fileSize)
+                            .put("fileName", fn)
+                            .put("fileSize", fs)
                             .put("durationSec", m.durationSec)
                             .put("transport", tr)
                             .put("forwarded", true));
@@ -1208,9 +1225,18 @@ public class ChatPanel extends JPanel {
         messagesBox.setTransferHandler(handler);
     }
 
-    /** Chỉ MP4/H.264+AAC là được JavaFX Media hỗ trợ ổn định trên mọi nền tảng. */
+    /** Các định dạng video sẽ gửi dạng KIND_VIDEO để server tự chuẩn hóa sang MP4 (H.264/AAC) phát trực tiếp. */
     private static boolean isInlineVideo(String lowerCaseName) {
-        return lowerCaseName.endsWith(".mp4");
+        return lowerCaseName.endsWith(".mp4") || lowerCaseName.endsWith(".mov")
+                || lowerCaseName.endsWith(".mkv") || lowerCaseName.endsWith(".avi")
+                || lowerCaseName.endsWith(".webm") || lowerCaseName.endsWith(".m4v")
+                || lowerCaseName.endsWith(".flv") || lowerCaseName.endsWith(".wmv")
+                || lowerCaseName.endsWith(".3gp");
+    }
+
+    private static String replaceExtWithMp4(String name) {
+        int dot = name.lastIndexOf('.');
+        return (dot > 0 ? name.substring(0, dot) : name) + ".mp4";
     }
 
     private void sendAutoTypedFile(File f) {
@@ -1219,9 +1245,6 @@ public class ChatPanel extends JPanel {
             sendMediaFile(f, Message.KIND_IMAGE, 0);
         } else if (isInlineVideo(lower)) {
             sendMediaFile(f, Message.KIND_VIDEO, 0);
-        } else if (lower.endsWith(".mov") || lower.endsWith(".mkv")
-                || lower.endsWith(".avi") || lower.endsWith(".webm")) {
-            sendMediaFile(f, Message.KIND_FILE, 0);
         } else if (lower.endsWith(".wav")) {
             int dur = 0;
             try { dur = AudioHelper.wavDurationSec(f); } catch (Exception ignored) {}

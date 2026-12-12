@@ -35,6 +35,7 @@ public class FileServer implements AutoCloseable {
 
     private final int port;
     private final Path storageDir;
+    private final VideoTranscoder videoTranscoder;
     /** Thread pool đa luồng xử lý đồng thời nhiều phiên upload/download. */
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "file-server-worker");
@@ -52,8 +53,14 @@ public class FileServer implements AutoCloseable {
 
     /** Khởi tạo FileServer với cổng TCP và thư mục lưu trữ chỉ định. */
     public FileServer(int port, Path storageDir) {
+        this(port, storageDir, new VideoTranscoder());
+    }
+
+    /** Khởi tạo FileServer kèm bộ chuẩn hóa video tùy chỉnh (dùng cho test). */
+    FileServer(int port, Path storageDir, VideoTranscoder videoTranscoder) {
         this.port = port;
         this.storageDir = storageDir.toAbsolutePath().normalize();
+        this.videoTranscoder = videoTranscoder != null ? videoTranscoder : new VideoTranscoder();
     }
 
     /** [CỔNG/GIAO THỨC] Mở ServerSocket và chạy vòng lặp chấp nhận kết nối đồng bộ (chặn luồng gọi). */
@@ -140,10 +147,12 @@ public class FileServer implements AutoCloseable {
              DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), BUFFER_SIZE));
              DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE))) {
             socket.setSoTimeout(CLIENT_TIMEOUT_MS);
-            // [NHẬN] Đọc chuỗi lệnh giao thức nhị phân đầu tiên ("UPLOAD" hoặc "DOWNLOAD")
+            // [NHẬN] Đọc chuỗi lệnh giao thức nhị phân đầu tiên ("UPLOAD", "UPLOAD2" hoặc "DOWNLOAD")
             String cmd = in.readUTF();
             if ("UPLOAD".equals(cmd)) {
-                handleUpload(in, out);
+                handleUpload(in, out, false);
+            } else if ("UPLOAD2".equals(cmd)) {
+                handleUpload(in, out, true);
             } else if ("DOWNLOAD".equals(cmd)) {
                 handleDownload(in, out);
             } else {
@@ -159,7 +168,7 @@ public class FileServer implements AutoCloseable {
      * [NHẬN] [XỬ LÝ] [GỬI] Xử lý luồng tải tệp lên (UPLOAD):
      * Đọc metadata -> kiểm tra giới hạn 100MB & chống path traversal -> gửi "OK" -> nhận luồng byte ghi ra đĩa -> gửi "DONE" + storedName.
      */
-    private void handleUpload(DataInputStream in, DataOutputStream out) throws IOException {
+    private void handleUpload(DataInputStream in, DataOutputStream out, boolean v2) throws IOException {
         // [NHẬN] Đọc tên file gốc và tổng kích thước (byte) do Client khai báo
         String fileName = in.readUTF();
         long size = in.readLong();
@@ -210,9 +219,19 @@ public class FileServer implements AutoCloseable {
             }
         }
 
-        // [GỬI] Xác nhận hoàn tất "DONE" kèm tên file đã lưu trên Server để Client gắn vào tin nhắn
-        out.writeUTF("DONE");
-        out.writeUTF(storedName);
+        // [XỬ LÝ] Chuẩn hóa video sang MP4 (H.264/AAC) để mọi Client xem trực tiếp được trong app
+        VideoTranscoder.Result norm = videoTranscoder.normalize(storageDir, target, storedName);
+
+        // [GỬI] Xác nhận hoàn tất kèm thông tin tệp đã lưu trên Server
+        if (v2) {
+            out.writeUTF("DONE2");
+            out.writeUTF(norm.storedName());
+            out.writeLong(norm.size());
+            out.writeBoolean(norm.transcoded());
+        } else {
+            out.writeUTF("DONE");
+            out.writeUTF(norm.storedName());
+        }
         out.flush();
     }
 

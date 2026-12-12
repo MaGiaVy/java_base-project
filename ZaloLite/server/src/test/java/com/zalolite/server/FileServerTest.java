@@ -149,8 +149,88 @@ class FileServerTest {
             out.writeLong(FileServer.MAX_FILE_SIZE + 1);
             out.flush();
 
-            assertEquals("ERR", in.readUTF());
-            assertEquals("File vượt quá giới hạn 100MB hoặc rỗng", in.readUTF());
+        assertEquals("ERR", in.readUTF());
+        assertEquals("File vượt quá giới hạn 100MB hoặc rỗng", in.readUTF());
         }
+    }
+
+    @Test
+    void upload2ReturnsTranscodedMetadataAndDownloadableMp4() throws IOException {
+        byte[] fakeInput = "fake-mkv-payload".getBytes();
+        byte[] fakeTranscoded = "transcoded-h264-mp4-bytes-longer".getBytes();
+
+        VideoTranscoder stub = new VideoTranscoder() {
+            @Override
+            public Result normalize(Path dir, Path uploadedFile, String storedName) throws IOException {
+                String mp4Name = replaceExtensionWithMp4(storedName);
+                Path out = dir.resolve(mp4Name);
+                Files.write(out, fakeTranscoded);
+                if (!uploadedFile.equals(out)) Files.deleteIfExists(uploadedFile);
+                return new Result(out, mp4Name, fakeTranscoded.length, true);
+            }
+        };
+
+        try (FileServer transServer = new FileServer(0, storageDir.resolve("trans"), stub)) {
+            transServer.startAsync();
+            int transPort = transServer.getLocalPort();
+
+            String fileId;
+            long storedSize;
+            boolean transcoded;
+            try (Socket socket = new Socket("127.0.0.1", transPort);
+                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+                 DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()))) {
+                socket.setSoTimeout(5000);
+                out.writeUTF("UPLOAD2");
+                out.writeUTF("clip.mkv");
+                out.writeLong(fakeInput.length);
+                out.flush();
+
+                assertEquals("OK", in.readUTF());
+                out.write(fakeInput);
+                out.flush();
+
+                assertEquals("DONE2", in.readUTF());
+                fileId = in.readUTF();
+                storedSize = in.readLong();
+                transcoded = in.readBoolean();
+            }
+
+            assertTrue(transcoded);
+            assertTrue(fileId.endsWith("_clip.mp4"));
+            assertEquals(fakeTranscoded.length, storedSize);
+
+            try (Socket socket = new Socket("127.0.0.1", transPort);
+                 DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream()));
+                 DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream()))) {
+                socket.setSoTimeout(5000);
+                out.writeUTF("DOWNLOAD");
+                out.writeUTF(fileId);
+                out.flush();
+
+                assertEquals("OK", in.readUTF());
+                assertEquals(fakeTranscoded.length, in.readLong());
+                byte[] got = in.readNBytes(fakeTranscoded.length);
+                assertArrayEquals(fakeTranscoded, got);
+            }
+        }
+    }
+
+    @Test
+    void probeCompatibilityDetectsJavaFxCodecs() {
+        assertTrue(VideoTranscoder.isVideoFileName("movie.MKV"));
+        assertTrue(VideoTranscoder.isVideoFileName("clip.mp4"));
+        assertFalse(VideoTranscoder.isVideoFileName("photo.png"));
+
+        assertTrue(VideoTranscoder.isJavaFxCompatibleProbeOutput("a.mp4",
+                "codec_name=h264|codec_type=video|pix_fmt=yuv420p\ncodec_name=aac|codec_type=audio\n"));
+        assertTrue(VideoTranscoder.isJavaFxCompatibleProbeOutput("a.mp4",
+                "codec_name=h264|codec_type=video|pix_fmt=yuv420p\n"));
+        assertFalse(VideoTranscoder.isJavaFxCompatibleProbeOutput("a.mp4",
+                "codec_name=av1|codec_type=video|pix_fmt=yuv420p\ncodec_name=opus|codec_type=audio\n"));
+        assertFalse(VideoTranscoder.isJavaFxCompatibleProbeOutput("a.mp4",
+                "codec_name=h264|codec_type=video|pix_fmt=yuv420p10le\ncodec_name=aac|codec_type=audio\n"));
+        assertFalse(VideoTranscoder.isJavaFxCompatibleProbeOutput("a.mkv",
+                "codec_name=h264|codec_type=video|pix_fmt=yuv420p\ncodec_name=aac|codec_type=audio\n"));
     }
 }

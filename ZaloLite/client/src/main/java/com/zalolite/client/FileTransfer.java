@@ -24,10 +24,16 @@ public final class FileTransfer {
         void onProgress(long transferred, long total);
     }
 
+    /** Kết quả sau khi tải lên FileServer (bao gồm dung lượng thực tế và cờ đã chuẩn hóa video). */
+    public record UploadResult(String fileId, long fileSize, boolean transcoded) {
+    }
+
     public static final long MAX_FILE_SIZE = 100L * 1024 * 1024;
     private static final int BUFFER_SIZE = 8192;
     private static final int CONNECT_TIMEOUT_MS = 5_000;
     private static final int READ_TIMEOUT_MS = 30_000;
+    /** Timeout chờ Server hoàn tất chuẩn hóa video (FFmpeg) sau khi client đã gửi đủ byte. */
+    private static final int TRANSCODE_READ_TIMEOUT_MS = 180_000;
 
     private FileTransfer() {
     }
@@ -41,6 +47,14 @@ public final class FileTransfer {
      *  Server trả: UTF("DONE") -> UTF(fileId)
      */
     public static String upload(String host, int port, File file, ProgressListener listener) throws IOException {
+        return uploadWithMeta(host, port, file, listener).fileId();
+    }
+
+    /**
+     * [GỬI] Tải file lên FileServer theo giao thức UPLOAD2 để nhận kèm dung lượng cuối cùng
+     * và cờ {@code transcoded} (khi server tự chuẩn hóa video sang MP4 H.264/AAC).
+     */
+    public static UploadResult uploadWithMeta(String host, int port, File file, ProgressListener listener) throws IOException {
         if (file == null || !file.isFile()) {
             throw new IOException("File không tồn tại");
         }
@@ -54,8 +68,8 @@ public final class FileTransfer {
              DataOutputStream out = new DataOutputStream(new BufferedOutputStream(socket.getOutputStream(), BUFFER_SIZE));
              DataInputStream in = new DataInputStream(new BufferedInputStream(socket.getInputStream(), BUFFER_SIZE))) {
 
-            // [GỬI] Gửi header lệnh UPLOAD kèm tên file và kích thước
-            out.writeUTF("UPLOAD");
+            // [GỬI] Gửi header lệnh UPLOAD2 kèm tên file và kích thước
+            out.writeUTF("UPLOAD2");
             out.writeUTF(file.getName());
             out.writeLong(size);
             out.flush();
@@ -81,12 +95,19 @@ public final class FileTransfer {
             }
             out.flush();
 
-            // [NHẬN] Chờ server xác nhận "DONE" và đọc mã fileId được cấp phát
+            // [NHẬN] Nới timeout khi chờ server chuẩn hóa video xong rồi đọc DONE2 + metadata
+            socket.setSoTimeout(TRANSCODE_READ_TIMEOUT_MS);
             String done = in.readUTF();
-            if (!"DONE".equals(done)) {
-                throw new IOException("Lỗi hoàn tất tải lên: " + done);
+            if ("DONE2".equals(done)) {
+                String fileId = in.readUTF();
+                long storedSize = in.readLong();
+                boolean transcoded = in.readBoolean();
+                return new UploadResult(fileId, storedSize, transcoded);
             }
-            return in.readUTF();
+            if ("DONE".equals(done)) {
+                return new UploadResult(in.readUTF(), size, false);
+            }
+            throw new IOException("Lỗi hoàn tất tải lên: " + done);
         }
     }
 
